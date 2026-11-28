@@ -1,0 +1,158 @@
+# GPO baseline (issue #9), run on the forest root DC.
+# Server Core DCs lack the GroupPolicy PowerShell module (Get-GPO, New-GPLink): it comes with GPMC.
+- name: Group Policy management tools
+  ansible.windows.win_feature:
+    name: GPMC
+- name: Domain password and lockout policy
+  ansible.windows.win_powershell:
+    parameters:
+      PolicyJson: "{{ ad_password_policy | to_json }}"
+    script: |
+      param([string]$PolicyJson)
+      $ErrorActionPreference = 'Stop'
+      $p = $PolicyJson | ConvertFrom-Json
+      $want = @{
+          MinPasswordLength           = [int]$p.min_length
+          ComplexityEnabled           = [bool]$p.complexity
+          PasswordHistoryCount        = [int]$p.history
+          MaxPasswordAge              = [TimeSpan]::FromDays($p.max_age_days)
+          MinPasswordAge              = [TimeSpan]::FromDays($p.min_age_days)
+          LockoutThreshold            = [int]$p.lockout_threshold
+          LockoutDuration             = [TimeSpan]::FromMinutes($p.lockout_duration_minutes)
+          LockoutObservationWindow    = [TimeSpan]::FromMinutes($p.lockout_window_minutes)
+      }
+      $cur = Get-ADDefaultDomainPasswordPolicy
+      $diff = @($want.Keys | Where-Object { $cur.$_ -ne $want[$_] })
+      $Ansible.Changed = $diff.Count -gt 0
+      if ($Ansible.Changed) { Set-ADDefaultDomainPasswordPolicy -Identity $env:USERDNSDOMAIN @want }
+
+# Drive maps are Group Policy Preferences: no cmdlet writes them. The GPO gets a Drives.xml in
+# SYSVOL (item-level targeting by group SID), the Drive Maps client-side extension in
+# gPCUserExtensionNames, and a user-version bump in AD and GPT.INI so clients notice the change.
+# The XML is deterministic (stable uid and timestamp per drive) - rewritten only when it differs.
+- name: GPO for drive maps (Group Policy Preferences, user side)
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ gpo_drive_maps.name }}"
+      Domain: "{{ ad_domain }}"
+      Netbios: "{{ ad_netbios }}"
+      Namespace: "{{ fs_namespace }}"
+      LinkTo: "OU=CORP,{{ ad_domain_dn }}"
+      DrivesJson: "{{ gpo_drive_maps.drives | to_json }}"
+    # raw: PowerShell's -f format doubles braces, which Jinja would read as an expression.
+    script: |
+      {% raw %}
+      param([string]$Name, [string]$Domain, [string]$Netbios, [string]$Namespace, [string]$LinkTo, [string]$DrivesJson)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $gpo = Get-GPO -Name $Name -ErrorAction SilentlyContinue
+      if (-not $gpo) { $gpo = New-GPO -Name $Name -Comment 'Managed by Ansible (role gpo_baseline)'; $Ansible.Changed = $true }
+      if ($gpo.GpoStatus -ne 'ComputerSettingsDisabled') { $gpo.GpoStatus = 'ComputerSettingsDisabled'; $Ansible.Changed = $true }
+      if (-not ((Get-GPInheritance -Target $LinkTo).GpoLinks | Where-Object DisplayName -eq $Name)) {
+          New-GPLink -Name $Name -Target $LinkTo | Out-Null; $Ansible.Changed = $true
+      }
+      # Build Drives.xml
+      $items = foreach ($d in ($DrivesJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          $md5 = [Security.Cryptography.MD5]::Create().ComputeHash([Text.Encoding]::UTF8.GetBytes("$Name/$($d.letter)"))
+          $uid = ([Guid]::new($md5)).ToString('B').ToUpper()
+          $filters = ''
+          if ($d.groups) {
+              $first = $true
+              $filters = '<Filters>' + (($d.groups | ForEach-Object {
+                  $sid = (Get-ADGroup -Identity $_).SID.Value
+                  $bool = if ($first) { 'AND' } else { 'OR' }; $first = $false
+                  "<FilterGroup bool=`"$bool`" not=`"0`" name=`"$Netbios\$_`" sid=`"$sid`" userContext=`"1`" primaryGroup=`"0`" localGroup=`"0`"/>"
+              }) -join '') + '</Filters>'
+          }
+          $path = "\\$Domain\$Namespace\$($d.folder)"
+          $drive = '<Drive clsid="{{935D1B74-9CB8-4e3c-9914-7DD559B7A417}}" name="{0}:" status="{0}:" image="2"' +
+                   ' changed="2026-01-01 00:00:00" uid="{1}" bypassErrors="1">' +
+                   '<Properties action="U" thisDrive="NOCHANGE" allDrives="NOCHANGE" userName="" path="{2}"' +
+                   ' label="{3}" persistent="1" useLetter="1" letter="{0}"/>{4}</Drive>'
+          $drive -f $d.letter, $uid, $path, $d.label, $filters
+      }
+      $xml = "<?xml version=`"1.0`" encoding=`"utf-8`"?>`r`n<Drives clsid=`"{8FDDCC1A-0C3C-43cd-A6B4-71A6DF20DA8C}`">" + ($items -join '') + '</Drives>'
+      $gpoDir = "C:\Windows\SYSVOL\domain\Policies\{$($gpo.Id)}"
+      $file = "$gpoDir\User\Preferences\Drives\Drives.xml"
+      $current = if (Test-Path $file) { [IO.File]::ReadAllText($file) } else { '' }
+      if ($current -ne $xml) {
+          New-Item -ItemType Directory -Force -Path (Split-Path $file) | Out-Null
+          [IO.File]::WriteAllText($file, $xml, (New-Object Text.UTF8Encoding $false))
+          $adGpo = Get-ADObject -Identity "CN={$($gpo.Id)},CN=Policies,CN=System,$((Get-ADDomain).DistinguishedName)" `
+              -Properties versionNumber, gPCUserExtensionNames
+          # [core tools][Drive Maps CSE], each paired with the GPP tool extension
+          $tool = '{2EA1A81B-48E5-45E9-8BB7-A6E3AC170006}'
+          $ext = "[{00000000-0000-0000-0000-000000000000}$tool][{5794DAFD-BE60-433F-88A2-1A31939AC01F}$tool]"
+          $version = [int]$adGpo.versionNumber + 65536 # user version lives in the high 16 bits
+          Set-ADObject -Identity $adGpo -Replace @{ gPCUserExtensionNames = $ext; versionNumber = $version }
+          Set-Content -Path "$gpoDir\GPT.INI" -Value "[General]`r`nVersion=$version" -Encoding Ascii
+          $Ansible.Changed = $true
+      }
+      {% endraw %}
+
+- name: GPO with the workstation baseline (computer side)
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ gpo_workstation_baseline.name }}"
+      LinksJson: "{{ gpo_workstation_baseline.links | map('regex_replace', '$', ',' ~ ad_domain_dn) | list | to_json }}"
+      ValuesJson: "{{ gpo_workstation_baseline['values'] | to_json }}"
+    script: |
+      param([string]$Name, [string]$LinksJson, [string]$ValuesJson)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $gpo = Get-GPO -Name $Name -ErrorAction SilentlyContinue
+      if (-not $gpo) { $gpo = New-GPO -Name $Name -Comment 'Managed by Ansible (role gpo_baseline)'; $Ansible.Changed = $true }
+      if ($gpo.GpoStatus -ne 'UserSettingsDisabled') { $gpo.GpoStatus = 'UserSettingsDisabled'; $Ansible.Changed = $true }
+      foreach ($v in ($ValuesJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          $cur = Get-GPRegistryValue -Name $Name -Key $v.key -ValueName $v.name -ErrorAction SilentlyContinue
+          if ($null -eq $cur -or $cur.Value -ne [int]$v.value) {
+              Set-GPRegistryValue -Name $Name -Key $v.key -ValueName $v.name -Type DWord -Value ([int]$v.value) | Out-Null
+              $Ansible.Changed = $true
+          }
+      }
+      foreach ($ou in ($LinksJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          if (-not ((Get-GPInheritance -Target $ou).GpoLinks | Where-Object DisplayName -eq $Name)) {
+              New-GPLink -Name $Name -Target $ou | Out-Null; $Ansible.Changed = $true
+          }
+      }
+
+- name: Retired GPOs are gone
+  ansible.windows.win_powershell:
+    parameters:
+      NamesJson: "{{ gpo_retired | default([]) | to_json }}"
+    script: |
+      param([string]$NamesJson)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      foreach ($n in ($NamesJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          if (Get-GPO -Name $n -ErrorAction SilentlyContinue) { Remove-GPO -Name $n; $Ansible.Changed = $true }
+      }
+
+# A client gets its policy from a DC of its own site; a GPO changed on hq-dc01 reaches br-dc01 on
+# the next inter-site replication (site link: 15 min). The first logon test ran inside that
+# window and found no baseline on br-cl01. Replicate now and wait until every DC serves the same
+# GPO versions in AD and in SYSVOL.
+- name: Every DC serves the same GPO versions (replication converged)
+  ansible.windows.win_powershell:
+    parameters:
+      NamesJson: "{{ [gpo_drive_maps.name, gpo_workstation_baseline.name] | to_json }}"
+      DcsJson: "{{ groups['domain_controllers'] | map('regex_replace', '$', '.' ~ ad_domain) | list | to_json }}"
+    script: |
+      param([string]$NamesJson, [string]$DcsJson)
+      $Ansible.Changed = $false
+      repadmin /syncall /AdeP | Out-Null
+      $names = @($NamesJson | ConvertFrom-Json | ForEach-Object { $_ })
+      $dcs = @($DcsJson | ConvertFrom-Json | ForEach-Object { $_ })
+      $deadline = (Get-Date).AddMinutes(15)
+      while ($true) {
+          $views = foreach ($dc in $dcs) {
+              ($names | ForEach-Object {
+                  $g = Get-GPO -Name $_ -Server $dc -ErrorAction SilentlyContinue
+                  "$_=$($g.User.DSVersion)/$($g.User.SysvolVersion)/$($g.Computer.DSVersion)/$($g.Computer.SysvolVersion)"
+              }) -join ';'
+          }
+          $consistent = ($views | Select-Object -Unique).Count -eq 1 -and $views[0] -notmatch '=/'
+          if ($consistent) { break }
+          if ((Get-Date) -gt $deadline) { throw "GPO versions differ between DCs: $($views -join ' | ')" }
+          Start-Sleep -Seconds 20
+      }
