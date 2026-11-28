@@ -4,7 +4,7 @@
 # gpo_workstation_baseline in group_vars/domain_controllers.yml.
 client: { name: br-cl01, ip: 172.17.30.120 }
 dc: { name: hq-dc01, ip: 172.16.20.11 } # PDC emulator: lockout state is authoritative there
-client_dc: br-dc01.corp.huylab.internal # the DC of the client's site, which authenticates it
+client_dc: { name: br-dc01, ip: 172.17.20.11 } # the DC of the client's site, which authenticates it
 domain: CORP
 namespace: \\corp.huylab.internal\Shares
 
@@ -23,4 +23,4 @@ computer_values:
 
 password_policy: { MinPasswordLength: 12, ComplexityEnabled: "True", LockoutThreshold: 5 }
 lockout_user: u.locktest
-lockout_share: \\hq-fs01.corp.huylab.internal\IPC$ # any SMB logon counts against the account
+lockout_share: \\hq-fs01.corp.huylab.internal\IPC$ # the right-password logon from the client goes here

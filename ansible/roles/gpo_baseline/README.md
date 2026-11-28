@@ -36,5 +36,13 @@ baseline, and tests the lockout policy (5 bad passwords lock the account at the 
 6. **Lockout across sites (observed, not a bug).** Bad passwords at br-dc01 are chained to the
    PDC, which locks the account. br-dc01 itself learns of the lockout only with the next
    inter-site replication (urgent replication is intra-site), and until then it accepts the
-   right password. The test replicates the account to the client's DC (`repadmin
-   /replsingleobj`) before it checks that the right password is refused.
+   right password. The test pulls the account to the client's DC (`repadmin /replsingleobj
+   localhost <PDC DSA GUID> <DN>` run on that DC, so its own DSA replicates; `Sync-ADObject`
+   authenticates to the other DC as the WinRM user and fails on the double hop) and checks it
+   shows LockedOut before it checks that the right password is refused.
+7. **Bad passwords through an SMB server were not counted reliably (observed).** Sent from the
+   client to hq-fs01, which passes the NTLM authentication on to a DC, one attempt in five
+   sometimes did not raise `badPwdCount` at the PDC. The cause is unproven; the pass-through
+   path is not under the test's control. The threshold is therefore proven deterministically at
+   the PDC with `PrincipalContext.ValidateCredentials`: not locked after 4, locked at 5, right
+   password refused. The client-side check remains for the cross-site part (pitfall 6).

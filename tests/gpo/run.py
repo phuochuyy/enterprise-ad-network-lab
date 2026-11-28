@@ -2,8 +2,9 @@
 """GPO baseline test (tests/gpo/logon.yml) on the Windows 11 client br-cl01.
 
 1. Computer side: the workstation baseline GPO applies (gpresult) and its registry values exist.
-2. Password policy on the domain, and lockout: wrong passwords from the client lock the test
-   account at the PDC; the right password is then refused too. The account is unlocked after.
+2. Password policy on the domain, and lockout: exactly at the threshold, at the PDC, with the
+   right password refused; then from the client once the lockout reached its site's DC.
+   The account is unlocked after.
 3. For each user: one real interactive logon (AutoLogonCount=1 - Windows clears the stored
    one logon only), wait for the desktop, then read the user's mapped drives
    (HKU\\<SID>\\Network) and applied user GPOs. Item-level targeting must give exactly the
@@ -117,6 +118,7 @@ def main(test_file: str, report_file: str) -> int:
     with open(SECRETS) as fh:
         sec = json.load(fh)
     client, dc = Host(t["client"]["ip"], sec["admin_password"]), Host(t["dc"]["ip"], sec["admin_password"])
+    client_dc = Host(t["client_dc"]["ip"], sec["admin_password"])
     user_pw = sec["ad_test_user_password"]
     rows, failures = [], 0
     started = time.time()
@@ -142,24 +144,44 @@ def main(test_file: str, report_file: str) -> int:
     for k, want in t["password_policy"].items():
         record(str(pol[k]) == str(want), "domain", f"{k} = {want}", f"got {pol[k]}")
     lock = t["lockout_user"]
-    dc.ps(f"Unlock-ADAccount -Identity {lock}")
+    threshold = int(t["password_policy"]["LockoutThreshold"])
+    # 1. The policy, exactly, at the PDC (where lockout is decided): ValidateCredentials binds
+    #    straight to it. Bad passwords sent from the client through an SMB server were not
+    #    counted reliably (one in five sometimes missing - the pass-through path is not
+    #    controlled by the test), so the threshold is proven here, deterministically.
+    probe = (
+        "Add-Type -AssemblyName System.DirectoryServices.AccountManagement; "
+        f"Unlock-ADAccount {lock}; "
+        f"$ctx = New-Object System.DirectoryServices.AccountManagement.PrincipalContext('Domain', '{t['dc']['name']}'); "
+        "$neg = [System.DirectoryServices.AccountManagement.ContextOptions]::Negotiate; "
+        f"$states = foreach ($i in 1..{threshold}) {{ [void]$ctx.ValidateCredentials('{lock}', \"Wrong-$i-$(Get-Random)\", $neg); "
+        f"(Get-ADUser {lock} -Properties LockedOut -Server {t['dc']['name']}).LockedOut }}; "
+        f"$right = $ctx.ValidateCredentials('{lock}', '{user_pw}', $neg); "
+        "@{ states = @($states | ForEach-Object { [bool]$_ }); right = $right } | ConvertTo-Json -Compress"
+    )
+    res = json.loads(dc.ps(probe))
+    states = res["states"]
+    record(not any(states[:-1]), "domain", f"{lock} not locked after {threshold - 1} bad passwords",
+           f"locked after each attempt: {states}")
+    record(states[-1] is True, "domain", f"{lock} locked at bad password #{threshold}", f"LockedOut={states[-1]}")
+    record(res["right"] is False, "domain", "locked account refuses the right password (at the PDC)",
+           f"ValidateCredentials={res['right']}")
+    # 2. Seen from the client's site: br-cl01 authenticates at br-dc01, which learns of the lockout
+    #    with the next inter-site replication only (urgent replication is intra-site) - until then
+    #    it still accepts the right password (observed). Pull the object to br-dc01 first: repadmin
+    #    ON that DC asks its own DSA to replicate (Sync-ADObject, or a push from the PDC, would
+    #    authenticate to the other DC as the WinRM user - a double hop that fails).
+    client_dc.ps(f"$src = (Get-ADObject (Get-ADDomainController {t['dc']['name']} -Server localhost).NTDSSettingsObjectDN "
+                 f"-Properties objectGUID -Server localhost).objectGUID; "
+                 f"$dn = (Get-ADUser {lock} -Server localhost).DistinguishedName; "
+                 f"repadmin /replsingleobj localhost $src $dn | Out-Null; if ($LASTEXITCODE) {{ throw 'replsingleobj failed' }}")
+    seen = client_dc.ps(f"(Get-ADUser {lock} -Properties LockedOut -Server localhost).LockedOut")
+    record(seen == "True", "domain", f"lockout replicated to the client's DC ({t['client_dc']['name']})",
+           f"LockedOut={seen}")
     share = t["lockout_share"]
-    for _ in range(int(t["password_policy"]["LockoutThreshold"])):
-        client.ps(f"net use {share} /user:{t['domain']}\\{lock} 'Wrong-{time.time()}' 2>&1 | Out-Null; "
-                  f"net use {share} /delete /y 2>&1 | Out-Null; exit 0")  # the failures are the point
-    locked = dc.ps(f"(Get-ADUser {lock} -Properties LockedOut).LockedOut")
-    # The client authenticates at its own site's DC (br-dc01). Bad passwords are chained to the
-    # PDC, which locks the account, but the lockout reaches another SITE only with the next
-    # inter-site replication (urgent replication is intra-site) - until then br-dc01 still
-    # accepts the right password (observed). Push the object to the client's DC first.
-    dc.ps(f"$dn = (Get-ADUser {lock}).DistinguishedName; "
-          f"repadmin /replsingleobj {t['client_dc']} {t['dc']['name']}.corp.huylab.internal $dn | Out-Null")
-    record(locked == "True", "domain", f"{lock} locked after {t['password_policy']['LockoutThreshold']} bad passwords",
-           f"LockedOut={locked}")
     right = client.ps(f"net use {share} /user:{t['domain']}\\{lock} '{user_pw}' 2>&1 | Out-String; "
                       f"net use {share} /delete /y 2>&1 | Out-Null; exit 0")
-    record("1909" in right or "locked" in right.lower(), "domain",
-           "locked account refuses the right password (after the lockout reached the client's DC)",
+    record("1909" in right or "locked" in right.lower(), "domain", "locked account refuses the right password (from br-cl01)",
            (right.strip().splitlines() or ["?"])[0][:80])
     dc.ps(f"Unlock-ADAccount -Identity {lock}")
 
