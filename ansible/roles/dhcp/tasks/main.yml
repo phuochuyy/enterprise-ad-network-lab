@@ -60,6 +60,33 @@
   register: dhcp_scopes_result
   when: inventory_hostname == dhcp_primary
 
+# Reservations for clients that must keep one address (host var dhcp_reservation). On the
+# primary; failover replication copies them to the partner.
+- name: Client reservations
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ item }}"
+      Scope: "{{ hostvars[item].dhcp_reservation.scope }}"
+      Ip: "{{ hostvars[item].dhcp_reservation.ip }}"
+      Mac: "{{ hostvars[item].dhcp_reservation.mac }}"
+    script: |
+      param([string]$Name, [string]$Scope, [string]$Ip, [string]$Mac)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $r = Get-DhcpServerv4Reservation -ScopeId $Scope -ErrorAction SilentlyContinue | Where-Object IPAddress -eq $Ip
+      if ($r -and ($r.ClientId -ne $Mac.ToLower() -or $r.Name -ne $Name)) {
+          Remove-DhcpServerv4Reservation -ScopeId $Scope -ClientId $r.ClientId; $r = $null
+      }
+      if (-not $r) {
+          Add-DhcpServerv4Reservation -ScopeId $Scope -IPAddress $Ip -ClientId $Mac -Name $Name -Description 'Ansible'
+          $Ansible.Changed = $true
+      }
+  loop: "{{ groups['workstations'] | default([]) | select('in', hostvars) | list }}"
+  register: dhcp_reservations_result
+  when:
+    - inventory_hostname == dhcp_primary
+    - hostvars[item].dhcp_reservation is defined
+
 - name: Failover relationship (load balance)
   ansible.windows.win_powershell:
     parameters:
@@ -107,7 +134,7 @@
       Invoke-DhcpServerv4FailoverReplication -Name $Name -Force | Out-Null
   when:
     - inventory_hostname == dhcp_primary
-    - dhcp_scopes_result is changed or dhcp_failover_result is changed
+    - dhcp_scopes_result is changed or dhcp_failover_result is changed or dhcp_reservations_result is changed
 
 - name: Failover state is Normal and every scope is served on this DC
   ansible.windows.win_powershell:

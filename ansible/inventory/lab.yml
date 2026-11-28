@@ -32,3 +32,14 @@ all:
                   pve_vmid: 211
                   ad_site: HQ
                   ad_ou: "OU=Servers,OU=HQ,OU=CORP"
+        workstations:
+          hosts:
+            br-cl01:
+              ansible_host: 172.17.30.120 # DHCP reservation below
+              pve_vmid: 231
+              ad_site: BRANCH
+              ad_ou: "OU=Workstations,OU=Branch,OU=CORP"
+              dhcp_client: true
+              # Same MAC as terraform/envs/lab/workstations.tf (fixed, so the reservation exists
+              # before the VM's first boot).
+              dhcp_reservation: { scope: 172.17.30.0, ip: 172.17.30.120, mac: "BC-24-11-00-02-31" }
