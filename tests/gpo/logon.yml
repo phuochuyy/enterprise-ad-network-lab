@@ -1,0 +1,26 @@
+# GPO baseline test (issue #9) on the domain-joined Windows 11 client br-cl01: real interactive
+# logons of domain users (autologon, one logon each), then the drive maps, the applied GPOs and
+# the computer baseline are read back over WinRM. Expectations follow gpo_drive_maps /
+# gpo_workstation_baseline in group_vars/domain_controllers.yml.
+client: { name: br-cl01, ip: 172.17.30.120 }
+dc: { name: hq-dc01, ip: 172.16.20.11 } # PDC emulator: lockout state is authoritative there
+client_dc: br-dc01.corp.huylab.internal # the DC of the client's site, which authenticates it
+domain: CORP
+namespace: \\corp.huylab.internal\Shares
+
+user_gpo: CORP-U-DriveMaps
+computer_gpo: CORP-C-WorkstationBaseline
+
+# Drive letter -> namespace folder each user must get (item-level targeting), and nothing else.
+logons:
+  - { user: u.sales01, drives: { P: Public, S: Sales } }
+  - { user: u.finance01, drives: { P: Public, F: Finance } }
+  - { user: u.manager01, drives: { P: Public, F: Finance, S: Sales } }
+
+computer_values:
+  - { key: 'HKLM:\Software\Policies\Microsoft\Windows\RemovableStorageDevices', name: Deny_All, value: 1 }
+  - { key: 'HKLM:\Software\Policies\Microsoft\Windows\OOBE', name: DisablePrivacyExperience, value: 1 }
+
+password_policy: { MinPasswordLength: 12, ComplexityEnabled: "True", LockoutThreshold: 5 }
+lockout_user: u.locktest
+lockout_share: \\hq-fs01.corp.huylab.internal\IPC$ # any SMB logon counts against the account
