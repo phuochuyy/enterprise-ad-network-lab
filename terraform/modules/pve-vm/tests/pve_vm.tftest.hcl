@@ -169,3 +169,26 @@ run "rejects_unknown_cloud_init_type" {
 
   expect_failures = [var.cloud_init]
 }
+
+run "fixed_mac_address_for_dhcp_reservation" {
+  command = plan
+
+  variables {
+    network_devices = [{ bridge = "vmbr20", vlan_id = 130, mac_address = "BC:24:11:00:02:31" }]
+  }
+
+  assert {
+    condition     = proxmox_virtual_environment_vm.this.network_device[0].mac_address == "BC:24:11:00:02:31"
+    error_message = "A fixed MAC must reach the VM, or the DHCP reservation would not match."
+  }
+}
+
+run "rejects_lower_case_mac_address" {
+  command = plan
+
+  variables {
+    network_devices = [{ bridge = "vmbr20", mac_address = "bc:24:11:00:02:31" }]
+  }
+
+  expect_failures = [var.network_devices]
+}
