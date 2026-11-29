@@ -141,7 +141,8 @@ def main(test_file: str, report_file: str) -> int:
 
     elapsed = time.time() - started
     commit = subprocess.run(["git", "-C", HERE, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    if subprocess.run(["git", "-C", HERE, "status", "--porcelain", "--untracked-files=no"],
+    if subprocess.run(["git", "-C", HERE, "status", "--porcelain", "--untracked-files=no",
+                       "--", ":/", ":(top,exclude)docs"],  # generated reports do not count
                       capture_output=True, text=True).stdout.strip():
         commit += " (dirty - uncommitted changes)"
     with open(report_file, "w") as fh:

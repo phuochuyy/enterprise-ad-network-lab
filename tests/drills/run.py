@@ -241,7 +241,8 @@ def main(scenario: str, report_file: str) -> int:
         d.record(False, "drill", "drill completed", f"{type(exc).__name__}: {str(exc)[:150]}")
     total = time.time() - d.t0
     commit = subprocess.run(["git", "-C", HERE, "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
-    if subprocess.run(["git", "-C", HERE, "status", "--porcelain", "--untracked-files=no"],
+    if subprocess.run(["git", "-C", HERE, "status", "--porcelain", "--untracked-files=no",
+                       "--", ":/", ":(top,exclude)docs"],  # generated reports do not count
                       capture_output=True, text=True).stdout.strip():
         commit += " (dirty - uncommitted changes)"
     passed = len(d.rows) - d.failures
