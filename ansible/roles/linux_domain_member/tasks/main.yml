@@ -2,7 +2,7 @@
 # AD group (group_vars/all.yml linux_access). Pitfalls: README.md.
 - name: Packages for the AD join, NSS/PAM through sssd and Kerberos tools
   ansible.builtin.apt:
-    name: [realmd, sssd, sssd-ad, sssd-tools, libnss-sss, libpam-sss, adcli, krb5-user, samba-common-bin]
+    name: [realmd, sssd, sssd-ad, sssd-tools, sssd-dbus, libnss-sss, libpam-sss, adcli, krb5-user, samba-common-bin]
     install_recommends: false
     update_cache: true
     cache_valid_time: 3600
@@ -95,6 +95,14 @@
 
 - name: Apply changed services before the checks
   ansible.builtin.meta: flush_handlers
+
+# Not only on a config change: a failed restart (or a crash) must not stay unnoticed - with sssd
+# down no domain user can log on.
+- name: Keep sssd running and enabled
+  ansible.builtin.systemd_service:
+    name: sssd
+    state: started
+    enabled: true
 
 - name: The domain resolves through sssd (logon and sudo groups)
   ansible.builtin.command: "getent group {{ item.value.group | lower }}"

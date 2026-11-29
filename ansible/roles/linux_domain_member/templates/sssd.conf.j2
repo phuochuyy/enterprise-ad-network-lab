@@ -1,7 +1,8 @@
 # {{ ansible_managed }} (role linux_domain_member)
 [sssd]
 domains = {{ ad_domain }}
-services = nss, pam
+# ifp: InfoPipe, for sssctl domain-status (which DC is in use, online or not) - see the runbooks
+services = nss, pam, ifp
 
 [domain/{{ ad_domain }}]
 id_provider = ad
