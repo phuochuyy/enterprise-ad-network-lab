@@ -31,6 +31,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - AD DS forest `corp.huylab.internal`: hq-dc01 (HQ, all FSMO) and br-dc01 (BRANCH) via Terraform + Ansible role `ad_ds` - Sites and Services, DNS forwarders and reverse zones, PDC time from the firewall, OU design (tiered admin, per-site, AGDLP); health gates (dcdiag, SYSVOL, repadmin) and `docs/ad/health-report.md`
 - DHCP failover (load balance 50/50) on hq-dc01/br-dc01 for the HQ and Branch Users scopes (role `dhcp`), DHCP relay to both DCs on both firewalls; `scripts/dhcp-failover-test.sh` proves either DC can go down (42/42, `docs/dhcp/failover-test-report.md`)
 - File server hq-fs01 (data volume, shares with ABE) and domain DFS namespace `\\corp.huylab.internal\Shares`; AGDLP groups and test users (roles `domain_member`, `ad_identities`, `file_server`); `scripts/fs-access-test.sh` proves visibility and read/write per user from both sites (16/16)
+- GPO baseline (role `gpo_baseline`): domain password/lockout policy, GPP drive maps with item-level targeting (`CORP-U-DriveMaps`), workstation baseline (`CORP-C-WorkstationBaseline`: removable storage denied, no first-logon screens), replication-convergence gate
+- Windows 11 client br-cl01 (fixed MAC + DHCP reservation, domain-joined); `scripts/gpo-logon-test.sh`: real interactive logons, drive maps per user, lockout after 5 bad passwords
+- `pve-vm`: optional fixed `mac_address` per NIC (2 new unit tests)
 - `tests/lib/pve.py`: Proxmox API helpers shared by the lab tests
 - `scripts/host/lab-routes`: host routes into the site supernets via the firewall WANs (ifupdown hook)
 - Firewall policy test (`scripts/fw-policy-test.sh`, `tests/firewall/policy.yml`): 57 cases: inter-VLAN, cross-site over the tunnel, WAN exposure, remote-access VPN, TCP traceroute through the tunnel; real traffic from probe VMs, report in `docs/network/policy-test-report.md`
@@ -39,4 +42,5 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 - Windows clones hung at first boot: the specialize pass rejected the answer file (inline command over the 259-char `Path` limit) - see [RCA](docs/rca/2026-11-28-ws2022-clone-hang.md)
 - Windows clones kept a `WIN-XXXX` name: hostname is now read from Proxmox user_data
+- Windows DHCP clones kept the template's build address (Manual, DHCP off): in specialize neither the NetTCPIP cmdlets nor netsh can change it, so the reset now writes the TCP/IP interface registry; found on the first DHCP clone, br-cl01
 - Windows 11 clones unreachable: WinRM delayed start, Public network profile, and OOBE renaming the machine to `DESKTOP-XXXX`

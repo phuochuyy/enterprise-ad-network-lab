@@ -10,6 +10,7 @@ opnsense_aliases_site: []
 opnsense_rules:
   - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: self, port: PORTS_FW_ADMIN, descr: Admin host to firewall SSH and GUI }
   - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "SERVERS:net", port: PORTS_MGMT, descr: Admin host to servers (Ansible) }
+  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "USERS:net", port: "5986", descr: Admin host to workstations WinRM (endpoint management) }
   - { iface: WAN, proto: ICMP, src: ADMIN_HOST, dst: BR_NETS, descr: Admin host ping for diagnostics }
   - { iface: WAN, proto: UDP, src: HQ_FW_WAN, dst: "WAN:ip", port: "51820", descr: WireGuard site-to-site from HQ }
 

@@ -75,3 +75,36 @@ dhcp_scopes:
     router: 172.17.30.1
     dns: [172.17.20.11, 172.16.20.11]
     lease: "08:00:00"
+
+# --- GPO baseline (issue #9) -----------------------------------------------------------------
+ad_password_policy:
+  min_length: 12
+  complexity: true
+  history: 24
+  max_age_days: 90
+  min_age_days: 1
+  lockout_threshold: 5
+  lockout_duration_minutes: 15
+  lockout_window_minutes: 15
+
+# Group Policy Preferences drive maps (user side, linked to OU=CORP). groups = item-level
+# targeting (any of them); no groups = everyone. Paths go through the DFS namespace.
+gpo_drive_maps:
+  name: CORP-U-DriveMaps
+  drives:
+    - { letter: P, folder: Public, label: Public }
+    - { letter: F, folder: Finance, label: Finance, groups: [G-Finance, G-Management] }
+    - { letter: S, folder: Sales, label: Sales, groups: [G-Sales, G-Management] }
+    - { letter: I, folder: IT, label: IT, groups: [G-IT-Admins] }
+
+# Computer side, linked to the Workstations OUs: the workstation baseline. Registry-based policy
+# values (Set-GPRegistryValue); first-logon screens are off so a new user lands on the desktop.
+gpo_workstation_baseline:
+  name: CORP-C-WorkstationBaseline
+  links: ["OU=Workstations,OU=HQ,OU=CORP", "OU=Workstations,OU=Branch,OU=CORP"]
+  values:
+    - { key: 'HKLM\Software\Policies\Microsoft\Windows\RemovableStorageDevices', name: Deny_All, value: 1, why: Block all removable storage }
+    - { key: 'HKLM\Software\Policies\Microsoft\Windows\OOBE', name: DisablePrivacyExperience, value: 1, why: No privacy-settings screen at first logon }
+    - { key: 'HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System', name: EnableFirstLogonAnimation, value: 0, why: No first-logon animation }
+# Earlier GPO names that must not linger.
+gpo_retired: [CORP-C-RemovableStorageDeny]

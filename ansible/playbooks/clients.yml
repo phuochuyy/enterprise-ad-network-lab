@@ -1,0 +1,13 @@
+# Clients and the GPO baseline (issue #9). Run: scripts/ansible.sh playbooks/clients.yml
+- name: GPO baseline
+  hosts: hq-dc01
+  gather_facts: false
+  become: true
+  roles:
+    - gpo_baseline
+
+- name: Join the workstations to the domain
+  hosts: workstations
+  gather_facts: false
+  roles:
+    - domain_member

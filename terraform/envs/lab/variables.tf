@@ -39,3 +39,9 @@ variable "ad_domain" {
   type        = string
   default     = "corp.huylab.internal"
 }
+
+variable "win11_template_vm_id" {
+  description = "VMID of the Packer Windows 11 template (packer/windows)."
+  type        = number
+  default     = 9003
+}
