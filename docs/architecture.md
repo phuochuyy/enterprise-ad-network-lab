@@ -63,7 +63,7 @@ route summary per site is enough and addresses are readable at a glance.
 | hq-fs01 | 211 | HQ | 172.16.20.21 | File server, DFS-N; iSCSI target later |
 | hq-lnx01 | 221 | HQ | 172.16.20.61 | Ubuntu member server (realmd/sssd) |
 | br-cl01 | 231 | Branch | DHCP | Windows 11 client |
-| hq-adm01 | 241 | HQ | 172.16.10.10 | Admin jump host (optional) |
+| hq-adm01 | 241 | HQ | 172.16.10.10 | Admin jump host (optional, not built in v1.0: the Proxmox host is the admin host) |
 
 Reserved for companion repos: `3xx` Hyper-V/Veeam (`hyperv-ha-dr-lab`), `4xx` monitoring/ITSM (`infra-monitoring-itsm-lab`).
 
@@ -200,4 +200,4 @@ Host: 16 threads, 23 GB RAM (≈ 19 GB usable for guests), 374 GB LVM-thin.
 | extras | hq-lnx01, hq-adm01 | 1 + 2 | 1 + 2 GB | ~25 GB |
 | **This repo total** | | 17 (overcommit OK) | **≈ 16.5 GB** | ~120 GB + templates ~40 GB |
 
-Companion repos run with `lab-branch` and extras stopped (`scripts/lab-profile.sh`, added later).
+Companion repos run with `lab-branch` and the extras stopped (`qm shutdown <vmid>`; br-cl01 does not start on boot).

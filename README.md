@@ -1,14 +1,102 @@
 # enterprise-ad-network-lab
 
-A two-site enterprise infrastructure (HQ + Branch) built entirely as code on Proxmox VE:
-segmented network, site-to-site VPN, Active Directory, DHCP failover, DFS file services and GPO.
+A two-site enterprise infrastructure (HQ + Branch) built entirely as code on one Proxmox VE host:
 
-> Status: 🚧 in progress — see [Milestones](../../milestones) for progress.
+- a segmented network behind OPNsense firewalls, and a site-to-site WireGuard VPN;
+- Active Directory across two sites, with DHCP failover;
+- DFS file services with AGDLP permissions and a Group Policy baseline;
+- Windows and Linux domain members.
 
-## Design
+Every claim below is backed by an **automated test or drill that runs against the live lab** and
+commits its report. There are no screenshots.
 
-- [Architecture, IP plan and resource budget](docs/architecture.md)
-- [Architecture Decision Records](docs/adr/)
+## What is built
+
+| Area | What | Code |
+| --- | --- | --- |
+| Images | Packer golden templates: Windows Server 2022 Core/Desktop, Windows 11, Ubuntu 24.04, OPNsense 26.7. Every template is accepted by a clone-boot-verify smoke test | `packer/`, `scripts/smoke-test.sh` |
+| VMs | Terraform module `pve-vm` (unit-tested), lab environment with VLAN-aware site trunks | `terraform/` |
+| Network | hq-fw01 / br-fw01: VLANs per site, deny-by-default rules, config as code, sanitized exports | role `opnsense`, [ADR-0004](docs/adr/0004-firewall-config-as-code.md) |
+| VPN | Site-to-site WireGuard (PSK) and remote access for admins | [ADR-0005](docs/adr/0005-site-to-site-and-remote-access-vpn.md) |
+| Identity | Forest `corp.huylab.internal`: hq-dc01 (HQ) and br-dc01 (Branch), sites and subnets, AD-integrated DNS, tiered OUs, health gates | role `ad_ds` |
+| DHCP | Load-balance failover pair on both DCs, relay on both firewalls, reservations | role `dhcp` |
+| Files | hq-fs01: domain DFS namespace `\\corp.huylab.internal\Shares`, access-based enumeration, AGDLP groups | roles `ad_identities`, `file_server` |
+| Policy | Password and lockout policy, GPP drive maps per group, workstation baseline, replication-convergence gate | role `gpo_baseline` |
+| Clients | br-cl01 (Windows 11, DHCP reservation); hq-lnx01 (Ubuntu, realmd/sssd, sudo by AD group, Kerberos SSO) | roles `domain_member`, `linux_domain_member` |
+
+Design: [architecture, IP plan and resource budget](docs/architecture.md),
+[decision records](docs/adr/).
+
+## Evidence
+
+| Test | What it proves | Result | Report |
+| --- | --- | --- | --- |
+| `scripts/fw-policy-test.sh` | Real traffic from probe VMs: inter-VLAN rules, cross-site over the tunnel, WAN exposure, remote-access VPN, traceroute through the tunnel | 58/58 | [policy-test-report](docs/network/policy-test-report.md) |
+| `playbooks/ad.yml` gates | dcdiag, SYSVOL, replication, DC locator, topology | pass | [health-report](docs/ad/health-report.md) |
+| `scripts/dhcp-failover-test.sh` | Clients lease from both sites with either DC shut down, then recovery | 42/42 | [failover-test-report](docs/dhcp/failover-test-report.md) |
+| `scripts/fs-access-test.sh` | Real domain users over SMB 3 from both sites: what ABE shows, read and write per share | 16/16 | [access-test-report](docs/fileserver/access-test-report.md) |
+| `scripts/gpo-logon-test.sh` | Real interactive Windows logons: exact drive maps per user, computer baseline, password policy, lockout across sites | 23/23 | [logon-test-report](docs/gpo/logon-test-report.md) |
+| `scripts/linux-join-test.sh` | Real SSH logons with the AD password: logon and sudo by group, Kerberos SSO to SSH and SMB | 18/18 | [join-test-report](docs/linux/join-test-report.md) |
+| `scripts/drill.sh dc-failure` | hq-dc01 (PDC, all FSMO roles) goes down: what keeps working, detection, recovery | see report | [drill](docs/runbooks/drills/dc-failure.md) |
+| `scripts/drill.sh vpn-down` | The site-to-site tunnel drops: each site keeps working on its own, then converges | see report | [drill](docs/runbooks/drills/vpn-down.md) |
+
+On every push, CI runs:
+
+- pre-commit: gitleaks, terraform fmt/validate, yamllint, markdownlint, shellcheck, ansible-lint
+  (production profile), and an answer-file limit check;
+- `terraform test` of the module;
+- `packer validate` of every template.
+
+Every playbook reports `changed=0` on a second run.
+
+## Operations
+
+- Runbooks: [DC failure](docs/runbooks/dc-failure.md), [VPN down](docs/runbooks/vpn-down.md),
+  [DHCP exhaustion](docs/runbooks/dhcp-exhaustion.md). The first two are rehearsed by drills.
+- Incident write-up: [Windows clones hang at first boot](docs/rca/2026-11-28-ws2022-clone-hang.md)
+  (5 whys, five root causes).
+- Each role's README lists the pitfalls found while building it, with the observed evidence.
+
+## Rebuild from scratch
+
+Prerequisites:
+
+- Proxmox VE 9 with an API token `terraform@pve!tf` in `~/.config/pve/terraform-token.json`;
+- the installation ISOs on `local` (see `packer/*/variables.pkr.hcl`);
+- `packer`, `terraform`, `ansible-core` (with pywinrm), `wg` and `jq` on the host.
+
+Secrets are generated on first use into `~/.config/lab/` (chmod 600). They are never in the repo.
+
+```sh
+# 1. Images
+scripts/packer.sh ws2022-core build; scripts/packer.sh ws2022-desktop build
+scripts/packer.sh win11 build;       scripts/packer.sh opnsense build
+scripts/tf.sh apply -target=proxmox_virtual_environment_vm.ubuntu_base   # cloud image 9100
+scripts/packer.sh ubuntu build
+scripts/smoke-test.sh 9001; scripts/smoke-test.sh 9002; scripts/smoke-test.sh 9003 win11; scripts/smoke-test.sh 9004 linux
+
+# 2. VMs, and routes from the host into the sites (root, once)
+scripts/tf.sh apply
+sudo install -m 0755 scripts/host/lab-routes /etc/network/if-up.d/ && sudo IFACE=vmbr1 /etc/network/if-up.d/lab-routes
+
+# 3. Configuration, in dependency order
+for p in firewalls ad dhcp file-server clients linux; do scripts/ansible.sh "playbooks/$p.yml"; done
+
+# 4. Proof
+scripts/fw-policy-test.sh; scripts/dhcp-failover-test.sh; scripts/fs-access-test.sh
+scripts/gpo-logon-test.sh; scripts/linux-join-test.sh
+```
+
+## Repository layout
+
+```text
+packer/        golden templates (Windows: unattend + cloudbase-init; OPNsense; Ubuntu)
+terraform/     module pve-vm (+ tests) and environments: lab, and ephemeral test envs
+ansible/       inventory, roles, playbooks
+tests/         test and drill runners (Python) with their YAML expectations
+scripts/       entry points: packer.sh, tf.sh, ansible.sh, tests, drills, diagnostics
+docs/          architecture, ADRs, RCA, runbooks, generated reports
+```
 
 ## License
 
