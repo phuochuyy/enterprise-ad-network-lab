@@ -256,7 +256,7 @@ def main(scenario: str, report_file: str) -> int:
             fh.write(f"| {t} | {text} |\n")
         fh.write("\n## Checks\n\n| | Phase | Check | Observed |\n| --- | --- | --- | --- |\n")
         for ok, phase, check, observed in d.rows:
-            fh.write(f"| {'✅' if ok else '❌'} | {phase} | {check} | {observed.replace('|', '/')} |\n")
+            fh.write(f"| {'✅' if ok else '❌'} | {phase} | {check} | {' '.join(observed.replace('|', '/').split())} |\n")
     print(f"--- {passed}/{len(d.rows)} passed in {total / 60:.0f} min - report: {report_file}")
     return 1 if d.failures else 0
 
