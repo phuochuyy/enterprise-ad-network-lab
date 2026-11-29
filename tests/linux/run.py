@@ -194,7 +194,10 @@ def main(test_file: str, report_file: str) -> int:
         fh.write(f"- Result: **{len(rows) - failures}/{len(rows)} passed** in {elapsed:.0f} s\n\n")
         fh.write("| | Area | Check | Observed |\n| --- | --- | --- | --- |\n")
         for ok, area, check, observed in rows:
-            fh.write(f"| {'✅' if ok else '❌'} | {area} | {check} | {observed.replace('|', '/')} |\n")
+            observed = observed.replace("|", "/")
+            if "@" in observed:  # Kerberos principals: a code span, not an e-mail address (markdownlint MD034)
+                observed = f"`{observed}`"
+            fh.write(f"| {'✅' if ok else '❌'} | {area} | {check} | {observed} |\n")
     print(f"--- {len(rows) - failures}/{len(rows)} passed in {elapsed:.0f}s - report: {report_file}")
     return 1 if failures else 0
 
