@@ -34,6 +34,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - GPO baseline (role `gpo_baseline`): domain password/lockout policy, GPP drive maps with item-level targeting (`CORP-U-DriveMaps`), workstation baseline (`CORP-C-WorkstationBaseline`: removable storage denied, no first-logon screens), replication-convergence gate
 - Windows 11 client br-cl01 (fixed MAC + DHCP reservation, domain-joined); `scripts/gpo-logon-test.sh`: real interactive logons, drive maps per user, lockout after 5 bad passwords
 - `pve-vm`: optional fixed `mac_address` per NIC (2 new unit tests)
+- Linux member server hq-lnx01 (Ubuntu 24.04) joined with realmd/sssd (role `linux_domain_member`, `playbooks/linux.yml`): logon and sudo by AD group (DL-LNX-Logon, DL-LNX-Sudo), time from the DCs, DNS self-registration; `scripts/linux-join-test.sh`: real SSH logons with the AD password, sudo per group, Kerberos SSO to SSH (GSSAPI) and to an SMB share on hq-fs01 (`docs/linux/join-test-report.md`)
 - `tests/lib/pve.py`: Proxmox API helpers shared by the lab tests
 - `scripts/host/lab-routes`: host routes into the site supernets via the firewall WANs (ifupdown hook)
 - Firewall policy test (`scripts/fw-policy-test.sh`, `tests/firewall/policy.yml`): 57 cases: inter-VLAN, cross-site over the tunnel, WAN exposure, remote-access VPN, TCP traceroute through the tunnel; real traffic from probe VMs, report in `docs/network/policy-test-report.md`
@@ -43,4 +44,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - Windows clones hung at first boot: the specialize pass rejected the answer file (inline command over the 259-char `Path` limit) - see [RCA](docs/rca/2026-11-28-ws2022-clone-hang.md)
 - Windows clones kept a `WIN-XXXX` name: hostname is now read from Proxmox user_data
 - Windows DHCP clones kept the template's build address (Manual, DHCP off): in specialize neither the NetTCPIP cmdlets nor netsh can change it, so the reset now writes the TCP/IP interface registry; found on the first DHCP clone, br-cl01
+- DHCP reservations were deleted and re-added on every run after the client took its lease: the server rewrites the reservation name with the client's FQDN; only the host part is compared now
+- `pve-vm`: an empty cloud-init `dns` block showed as a change on every plan for DHCP clients; it is now only written when DNS is set (unit test)
 - Windows 11 clones unreachable: WinRM delayed start, Public network profile, and OOBE renaming the machine to `DESKTOP-XXXX`

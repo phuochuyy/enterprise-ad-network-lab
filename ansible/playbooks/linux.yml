@@ -1,0 +1,13 @@
+# Linux member servers joined to the domain (issue #10). Run: scripts/ansible.sh playbooks/linux.yml
+- name: AD groups that grant logon and sudo on the Linux servers
+  hosts: hq-dc01
+  gather_facts: false
+  become: true
+  roles:
+    - ad_identities
+
+- name: Join the Linux servers to the domain
+  hosts: linux_servers
+  become: true
+  roles:
+    - linux_domain_member

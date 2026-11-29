@@ -12,6 +12,7 @@ admin_host: 10.10.10.1
 upstream_dns: [1.1.1.1, 9.9.9.9]
 ad_domain: corp.huylab.internal
 ad_netbios: CORP
+ad_domain_dn: "{{ ad_domain.split('.') | map('regex_replace', '^', 'DC=') | join(',') }}"
 
 # --- Identities and file shares (issue #9) - AGDLP -----------------------------------------
 # A: user accounts -> G: global role groups (who people are, OU=Roles)
@@ -30,6 +31,12 @@ ad_test_users:
   - { name: u.manager01, given: Manager, surname: User01, site: HQ, groups: [G-Management] }
   - { name: u.it01, given: IT, surname: Admin01, site: HQ, groups: [G-IT-Admins] }
   - { name: u.locktest, given: Lockout, surname: Test, site: Branch, groups: [] } # lockout policy test only
+
+# Linux servers (issue #10): who may log on (sssd simple access) and who may sudo. Domain local
+# groups, as for the shares: the servers grant rights to resource groups only (AGDLP).
+linux_access:
+  logon: { group: DL-LNX-Logon, members: [G-IT-Admins, G-Finance], description: Log on to the Linux servers }
+  sudo: { group: DL-LNX-Sudo, members: [G-IT-Admins], description: sudo on the Linux servers }
 
 # Shares on hq-fs01, published under the DFS namespace \\<domain>\Shares\<name>.
 # rw/ro list role groups; each share gets DL-FS-<name>-RW / -RO groups holding them.

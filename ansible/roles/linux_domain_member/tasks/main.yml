@@ -1,0 +1,108 @@
+# Join an Ubuntu server to the domain with realmd (adcli) and sssd, and grant logon and sudo by
+# AD group (group_vars/all.yml linux_access). Pitfalls: README.md.
+- name: Packages for the AD join, NSS/PAM through sssd and Kerberos tools
+  ansible.builtin.apt:
+    name: [realmd, sssd, sssd-ad, sssd-tools, libnss-sss, libpam-sss, adcli, krb5-user, samba-common-bin]
+    install_recommends: false
+    update_cache: true
+    cache_valid_time: 3600
+
+- name: Drop-in directory for timesyncd
+  ansible.builtin.file:
+    path: /etc/systemd/timesyncd.conf.d
+    state: directory
+    mode: "0755"
+
+- name: Time from the domain controllers (Kerberos allows 5 min of skew)
+  ansible.builtin.copy:
+    dest: /etc/systemd/timesyncd.conf.d/ad.conf
+    content: |
+      # Managed by Ansible (role linux_domain_member)
+      [Time]
+      NTP={{ linux_ntp_servers | join(' ') }}
+      FallbackNTP=
+    mode: "0644"
+  notify: Restart timesyncd
+
+- name: Kerberos client configuration
+  ansible.builtin.template:
+    src: krb5.conf.j2
+    dest: /etc/krb5.conf
+    mode: "0644"
+
+- name: Is this host joined?
+  ansible.builtin.command: realm list --name-only
+  register: linux_domain_member_realms
+  changed_when: false
+
+- name: Join the domain (computer account in {{ ad_ou }})
+  ansible.builtin.command:
+    argv:
+      - realm
+      - join
+      - --membership-software=adcli
+      - --client-software=sssd
+      - "--computer-ou={{ ad_ou }},{{ ad_domain_dn }}"
+      - --os-name=Ubuntu
+      - "--os-version={{ ansible_facts['distribution_version'] }}"
+      - --user=Administrator
+      - "{{ ad_domain }}"
+    stdin: "{{ lab_secrets.admin_password }}"
+  when: ad_domain not in linux_domain_member_realms.stdout_lines
+  changed_when: true
+  no_log: true # the password is the module's stdin
+
+- name: Configure sssd (replaces the file realm join writes)
+  ansible.builtin.template:
+    src: sssd.conf.j2
+    dest: /etc/sssd/sssd.conf
+    mode: "0600"
+  notify: Restart sssd
+
+- name: Is pam_mkhomedir enabled?
+  ansible.builtin.command: grep -q pam_mkhomedir /etc/pam.d/common-session
+  register: linux_domain_member_mkhomedir
+  changed_when: false
+  failed_when: linux_domain_member_mkhomedir.rc > 1
+
+- name: Home directories created at first logon
+  ansible.builtin.command: pam-auth-update --enable mkhomedir
+  when: linux_domain_member_mkhomedir.rc == 1
+  changed_when: true
+
+- name: Allow sudo for the AD sudo group
+  ansible.builtin.copy:
+    dest: /etc/sudoers.d/ad-sudo
+    content: |
+      # Managed by Ansible (role linux_domain_member). AD group {{ linux_access.sudo.group }}
+      # (members: {{ linux_access.sudo.members | join(', ') }}); the password is asked.
+      %{{ linux_access.sudo.group | lower }} ALL=(ALL:ALL) ALL
+    mode: "0440"
+    validate: visudo -cf %s
+
+- name: SSH - password logon (PAM -> sssd) and Kerberos (GSSAPI) for domain users
+  ansible.builtin.copy:
+    dest: /etc/ssh/sshd_config.d/10-ad-logon.conf
+    content: |
+      # Managed by Ansible (role linux_domain_member). Sorted before 60-cloudimg-settings.conf,
+      # which turns passwords off: for sshd the first value of a keyword wins. Local accounts
+      # have no password (key only); who of the domain may log on is decided by sssd.
+      PasswordAuthentication yes
+      GSSAPIAuthentication yes
+      GSSAPICleanupCredentials yes
+    mode: "0644"
+  notify: Reload sshd
+
+- name: Apply changed services before the checks
+  ansible.builtin.meta: flush_handlers
+
+- name: The domain resolves through sssd (logon and sudo groups)
+  ansible.builtin.command: "getent group {{ item.value.group | lower }}"
+  loop: "{{ linux_access | dict2items }}"
+  loop_control:
+    label: "{{ item.value.group }}"
+  changed_when: false
+  retries: 6
+  delay: 10
+  register: linux_domain_member_getent
+  until: linux_domain_member_getent.rc == 0

@@ -1,0 +1,6 @@
+# Linux member servers (issue #10): SSH as the cloud-init user with the lab key, sudo for root.
+ansible_user: ansible
+ansible_ssh_private_key_file: "{{ lab_ssh_key }}"
+
+# Kerberos tolerates 5 min of clock skew: sync with the DCs (the PDC is the domain's time source).
+linux_ntp_servers: [hq-dc01.corp.huylab.internal, br-dc01.corp.huylab.internal]

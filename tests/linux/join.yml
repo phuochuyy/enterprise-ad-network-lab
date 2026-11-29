@@ -1,0 +1,14 @@
+# Linux domain join test (issue #10) on hq-lnx01: the join itself, then real SSH logons of domain
+# users with their AD password. Expectations follow linux_access / AGDLP in group_vars/all.yml.
+host: { name: hq-lnx01, ip: 172.16.20.61, fqdn: hq-lnx01.corp.huylab.internal }
+dc: { name: hq-dc01, ip: 172.16.20.11 }
+domain: corp.huylab.internal
+computer_ou: OU=Servers,OU=HQ,OU=CORP
+logon_group: dl-lnx-logon
+# Kerberos SSO to a Windows service: SMB on the file server with the logon's ticket, no password.
+file_server: hq-fs01.corp.huylab.internal
+
+users:
+  u.it01: { logon: allow, sudo: allow, share: IT, share_expect: allow, why: G-IT-Admins -> DL-LNX-Logon and DL-LNX-Sudo }
+  u.finance01: { logon: allow, sudo: deny, share: IT, share_expect: deny, why: G-Finance -> DL-LNX-Logon only }
+  u.sales01: { logon: deny, why: G-Sales is in no Linux access group }
