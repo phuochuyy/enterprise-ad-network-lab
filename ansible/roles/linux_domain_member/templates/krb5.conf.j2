@@ -1,0 +1,8 @@
+# {{ ansible_managed }} (role linux_domain_member)
+[libdefaults]
+    default_realm = {{ ad_domain | upper }}
+    dns_lookup_realm = false
+    dns_lookup_kdc = true
+    # Service principals by the name as given: no reverse lookup (no PTR for every host).
+    rdns = false
+    forwardable = true

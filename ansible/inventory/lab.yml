@@ -43,3 +43,10 @@ all:
               # Same MAC as terraform/envs/lab/workstations.tf (fixed, so the reservation exists
               # before the VM's first boot).
               dhcp_reservation: { scope: 172.17.30.0, ip: 172.17.30.120, mac: "BC-24-11-00-02-31" }
+    linux_servers:
+      hosts:
+        hq-lnx01:
+          ansible_host: 172.16.20.61
+          pve_vmid: 221
+          ad_site: HQ
+          ad_ou: "OU=Servers,OU=HQ,OU=CORP"

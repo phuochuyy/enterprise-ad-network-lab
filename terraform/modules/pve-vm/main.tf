@@ -114,9 +114,14 @@ resource "proxmox_virtual_environment_vm" "this" {
         }
       }
 
-      dns {
-        servers = initialization.value.dns_servers
-        domain  = initialization.value.dns_domain
+      # Only when something is set: an empty dns block is not stored by Proxmox, so it showed as
+      # a change on every plan for the DHCP clients (br-cl01).
+      dynamic "dns" {
+        for_each = length(initialization.value.dns_servers) > 0 || initialization.value.dns_domain != null ? [initialization.value] : []
+        content {
+          servers = dns.value.dns_servers
+          domain  = dns.value.dns_domain
+        }
       }
 
       dynamic "user_account" {

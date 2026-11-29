@@ -96,6 +96,37 @@ run "linux_cloud_init_dhcp_drops_gateway" {
     condition     = proxmox_virtual_environment_vm.this.initialization[0].ip_config[0].ipv4[0].gateway == null
     error_message = "Gateway must be omitted when using DHCP."
   }
+
+  assert {
+    condition     = length(proxmox_virtual_environment_vm.this.initialization[0].dns) == 0
+    error_message = "No dns block without DNS settings (Proxmox does not store an empty one: perpetual diff)."
+  }
+}
+
+run "static_cloud_init_sets_dns" {
+  command = plan
+
+  variables {
+    name           = "hq-lnx01"
+    vm_id          = 221
+    template_vm_id = 9004
+    cloud_init = {
+      ipv4_cidr   = "172.16.20.61/24"
+      gateway     = "172.16.20.1"
+      dns_servers = ["172.16.20.11", "172.17.20.11"]
+      dns_domain  = "corp.huylab.internal"
+    }
+  }
+
+  assert {
+    condition     = proxmox_virtual_environment_vm.this.initialization[0].dns[0].servers == tolist(["172.16.20.11", "172.17.20.11"])
+    error_message = "DNS servers must be passed to cloud-init."
+  }
+
+  assert {
+    condition     = proxmox_virtual_environment_vm.this.initialization[0].dns[0].domain == "corp.huylab.internal"
+    error_message = "DNS search domain must be passed to cloud-init."
+  }
 }
 
 run "windows11_gets_tpm" {
