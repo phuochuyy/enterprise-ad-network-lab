@@ -8,6 +8,12 @@ opnsense_domain: "{{ ad_domain }}"
 opnsense_timezone: Asia/Ho_Chi_Minh
 opnsense_wan_prefix: 24
 opnsense_wan_gateway: 10.10.10.1 # Proxmox host NAT
+# Upstream time for the whole forest (firewall -> PDC -> members). First the Proxmox host's chrony
+# over the WAN segment (no NAT); the public pool is only a fallback. On 2026-11-29 hq-fw01's ntpd
+# (UDP source port 123, through the host's NAT) got no replies from any pool server while a query
+# from a random port did; it ran 42 min behind and the domain followed it
+# (docs/rca/2026-11-30-forest-clock-drift.md).
+opnsense_timeservers: ["{{ opnsense_wan_gateway }}", 0.opnsense.pool.ntp.org]
 
 # Aliases both sites use. type: host | network | port
 opnsense_aliases_common:

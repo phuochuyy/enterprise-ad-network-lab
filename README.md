@@ -56,8 +56,10 @@ Every playbook reports `changed=0` on a second run.
 
 - Runbooks: [DC failure](docs/runbooks/dc-failure.md), [VPN down](docs/runbooks/vpn-down.md),
   [DHCP exhaustion](docs/runbooks/dhcp-exhaustion.md). The first two are rehearsed by drills.
-- Incident write-up: [Windows clones hang at first boot](docs/rca/2026-11-28-ws2022-clone-hang.md)
-  (5 whys, five root causes).
+- Incident write-ups (5 whys):
+  - [Windows clones hang at first boot](docs/rca/2026-11-28-ws2022-clone-hang.md): five root causes.
+  - [The forest clock ran 42 min behind](docs/rca/2026-11-30-forest-clock-drift.md): an orphaned
+    firewall ntpd, found by the companion repo's hardened backup repository.
 - Each role's README lists the pitfalls found while building it, with the observed evidence.
 
 ## Rebuild from scratch
