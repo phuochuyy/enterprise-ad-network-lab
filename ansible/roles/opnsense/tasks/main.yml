@@ -111,6 +111,30 @@
   retries: 30
   delay: 10
 
+# A selected peer is not enough, nor is its offset in ntpq: the clock filter shows its lowest-delay
+# sample, which can predate a jump. After the host froze for 61 s, ntpd did not step for 18 min
+# (RCA 2026-11-30). Measure with a query of our own; a restart runs ntpd -g, which steps.
+- name: Clock offset to the first time server (own query)
+  ansible.builtin.command: ntpdate -q -u {{ opnsense_timeservers[0] }}
+  register: opnsense_ntp_offset
+  changed_when: false
+
+- name: Restart ntpd when the clock is a second or more off
+  ansible.builtin.command: pluginctl -s ntpd restart
+  when: opnsense_ntp_offset.stdout | regex_search('offset ([-+]?[0-9.]+)', '\\1') | first | float | abs >= 1
+  changed_when: true
+
+# After a restart ntpd needs a few 64 s polls to select a peer again (about 4-5 min).
+- name: The clock is within a second of the time server, and ntpd has a selected peer
+  ansible.builtin.shell: ntpdate -q -u {{ opnsense_timeservers[0] }}; ntpq -pn
+  register: opnsense_ntp_check
+  changed_when: false
+  until: >-
+    opnsense_ntp_check.stdout | regex_search('offset ([-+]?[0-9.]+)', '\\1') | first | float | abs < 1
+    and opnsense_ntp_check.stdout_lines | select('match', '^\\*') | list | length > 0
+  retries: 60
+  delay: 10
+
 - name: Read running DHCP relays
   ansible.builtin.command: pgrep -lf /usr/local/sbin/dhcrelay
   register: opnsense_dhcrelay
