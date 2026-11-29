@@ -143,6 +143,16 @@ their role group: [`docs/fileserver/access-test-report.md`](fileserver/access-te
 | IT | G-IT-Admins | - |
 | Public | G-IT-Admins | Domain Users |
 
+### Group Policy
+
+| GPO / policy | Linked to | Content |
+| --- | --- | --- |
+| Default domain password policy | domain | 12+ chars, complexity, history 24, max age 90 d, lockout 5 attempts / 15 min |
+| `CORP-U-DriveMaps` | OU=CORP (users) | P: Public (all); F: Finance (G-Finance, G-Management); S: Sales (G-Sales, G-Management); I: IT (G-IT-Admins) |
+| `CORP-C-WorkstationBaseline` | OU=Workstations (HQ, Branch) | Deny all removable storage; no privacy screen / first-logon animation |
+
+Proof: [`docs/gpo/logon-test-report.md`](gpo/logon-test-report.md) (real logons on br-cl01).
+
 ## VPN (ADR-0005)
 
 | Tunnel | Where | Port | Addresses | Carries |

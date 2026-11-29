@@ -1,4 +1,4 @@
-# Join a Windows server to the domain in the OU given by host var ad_ou, before anything else.
+# Join a Windows server or client to the domain in the OU given by host var ad_ou, before anything else.
 - name: Resolve through the domain controllers (own site first)
   ansible.windows.win_dns_client:
     adapter_names: "*"
@@ -7,6 +7,7 @@
           | map(attribute='ansible_host') | list)
          + (groups['domain_controllers'] | map('extract', hostvars) | rejectattr('ad_site', 'equalto', ad_site)
           | map(attribute='ansible_host') | list) }}
+  when: not (dhcp_client | default(false)) # DHCP clients get the DCs from option 6
 
 - name: Join {{ ad_domain }}
   microsoft.ad.membership:

@@ -29,6 +29,7 @@ ad_test_users:
   - { name: u.sales01, given: Sales, surname: User01, site: Branch, groups: [G-Sales] }
   - { name: u.manager01, given: Manager, surname: User01, site: HQ, groups: [G-Management] }
   - { name: u.it01, given: IT, surname: Admin01, site: HQ, groups: [G-IT-Admins] }
+  - { name: u.locktest, given: Lockout, surname: Test, site: Branch, groups: [] } # lockout policy test only
 
 # Shares on hq-fs01, published under the DFS namespace \\<domain>\Shares\<name>.
 # rw/ro list role groups; each share gets DL-FS-<name>-RW / -RO groups holding them.

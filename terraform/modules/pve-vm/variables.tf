@@ -130,12 +130,23 @@ variable "disks" {
 }
 
 variable "network_devices" {
-  description = "NICs in order. vlan_id = null for untagged; model e1000e only for guests without virtio drivers."
+  description = <<-EOT
+    NICs in order. vlan_id = null for untagged; model e1000e only for guests without virtio
+    drivers; mac_address = null lets Proxmox generate one (set it when something else - a DHCP
+    reservation - must know the MAC before the VM exists).
+  EOT
   type = list(object({
-    bridge  = string
-    vlan_id = optional(number)
-    model   = optional(string, "virtio")
+    bridge      = string
+    vlan_id     = optional(number)
+    model       = optional(string, "virtio")
+    mac_address = optional(string)
   }))
+
+  validation {
+    condition = alltrue([for n in var.network_devices :
+    n.mac_address == null || can(regex("^([0-9A-F]{2}:){5}[0-9A-F]{2}$", n.mac_address))])
+    error_message = "mac_address must be upper-case XX:XX:XX:XX:XX:XX."
+  }
 }
 
 # ---------------------------------------------------------------------------
