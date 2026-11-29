@@ -43,3 +43,10 @@ with GSSAPI only and opens an SMB share on hq-fs01, with no second password.
 6. **The Terraform module wrote an empty `dns` block** for DHCP clients. Proxmox does not store
    it, so every plan showed a change on br-cl01. The block is now only written when DNS is set
    (unit test added). hq-lnx01 sets it: it gets the DCs as resolvers from its first boot.
+7. **`sssctl domain-status` needs the InfoPipe responder.** It tells which DC sssd uses and
+   whether it is online, the first triage step in the runbooks. Adding `ifp` to `services`
+   without the **`sssd-dbus`** package made sssd refuse to start: *Could not restart critical
+   service [ifp]*. Every domain logon failed until the package was added.
+8. **A failed restart stayed failed.** The handler restarts sssd only when its config changes,
+   so the next converge did not notice that sssd was down. The role now also ensures that sssd
+   is started and enabled on every run.
