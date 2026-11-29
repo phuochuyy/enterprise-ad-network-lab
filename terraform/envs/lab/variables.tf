@@ -45,3 +45,9 @@ variable "win11_template_vm_id" {
   type        = number
   default     = 9003
 }
+
+variable "ubuntu_template_vm_id" {
+  description = "VMID of the Packer Ubuntu 24.04 template (packer/ubuntu)."
+  type        = number
+  default     = 9004
+}

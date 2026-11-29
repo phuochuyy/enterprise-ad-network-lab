@@ -153,6 +153,16 @@ their role group: [`docs/fileserver/access-test-report.md`](fileserver/access-te
 
 Proof: [`docs/gpo/logon-test-report.md`](gpo/logon-test-report.md) (real logons on br-cl01).
 
+### Linux members (realmd/sssd)
+
+hq-lnx01 (Ubuntu 24.04) is joined with realmd/adcli and sssd (role `linux_domain_member`):
+UIDs mapped from the SID, logon limited to **DL-LNX-Logon** (G-IT-Admins, G-Finance) by sssd,
+sudo for **DL-LNX-Sudo** (G-IT-Admins), time from the DCs, and its A record registered in AD DNS
+by sssd. A password logon yields a Kerberos TGT, used for SSH (GSSAPI) and SMB without a second
+password.
+
+Proof: [`docs/linux/join-test-report.md`](linux/join-test-report.md) (real SSH logons).
+
 ## VPN (ADR-0005)
 
 | Tunnel | Where | Port | Addresses | Carries |

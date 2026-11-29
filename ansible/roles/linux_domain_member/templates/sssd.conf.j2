@@ -1,0 +1,25 @@
+# {{ ansible_managed }} (role linux_domain_member)
+[sssd]
+domains = {{ ad_domain }}
+services = nss, pam
+
+[domain/{{ ad_domain }}]
+id_provider = ad
+ad_domain = {{ ad_domain }}
+krb5_realm = {{ ad_domain | upper }}
+realmd_tags = manages-system joined-with-adcli
+# UID/GID derived from the SID: identical on every Linux host, nothing to maintain in AD.
+ldap_id_mapping = true
+use_fully_qualified_names = false
+fallback_homedir = /home/%u
+default_shell = /bin/bash
+cache_credentials = true
+
+# Who may log on: members of the logon group only (local accounts are not affected).
+access_provider = simple
+simple_allow_groups = {{ linux_access.logon.group | lower }}
+
+# Register hq-lnx01's address in AD DNS (secure update, machine credentials).
+dyndns_update = true
+dyndns_refresh_interval = 43200
+dyndns_update_ptr = false

@@ -1,5 +1,5 @@
 # AGDLP identities on the forest root DC: role groups (G), resource groups (DL) derived from
-# fs_shares, test users, and the memberships between them (A -> G -> DL).
+# fs_shares and linux_access, test users, and the memberships between them (A -> G -> DL).
 - name: Role groups (global)
   microsoft.ad.group:
     name: "{{ item.name }}"
@@ -23,6 +23,19 @@
   loop: "{{ fs_shares | product(['rw', 'ro']) | list }}"
   loop_control:
     label: "DL-FS-{{ item.0.name }}-{{ item.1 | upper }} <- {{ item.0[item.1] | join(', ') | default('-', true) }}"
+
+- name: Linux server access groups (domain local) - logon and sudo
+  microsoft.ad.group:
+    name: "{{ item.value.group }}"
+    scope: domainlocal
+    category: security
+    path: "OU=Resources,OU=Groups,OU=CORP,{{ ad_domain_dn }}"
+    description: "{{ item.value.description }}"
+    members:
+      set: "{{ item.value.members }}"
+  loop: "{{ linux_access | dict2items }}"
+  loop_control:
+    label: "{{ item.value.group }} <- {{ item.value.members | join(', ') }}"
 
 - name: Test users
   microsoft.ad.user:
