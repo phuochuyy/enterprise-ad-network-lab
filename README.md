@@ -58,8 +58,8 @@ Every playbook reports `changed=0` on a second run.
   [DHCP exhaustion](docs/runbooks/dhcp-exhaustion.md). The first two are rehearsed by drills.
 - Incident write-ups (5 whys):
   - [Windows clones hang at first boot](docs/rca/2026-11-28-ws2022-clone-hang.md): five root causes.
-  - [The forest clock ran 42 min behind](docs/rca/2026-11-30-forest-clock-drift.md): an orphaned
-    firewall ntpd, found by the companion repo's hardened backup repository.
+  - [The forest clock ran 42 min behind](docs/rca/2026-11-30-forest-clock-drift.md): the host
+    suspended and every VM clock froze; found by the companion repo's hardened backup repository.
 - Each role's README lists the pitfalls found while building it, with the observed evidence.
 
 ## Rebuild from scratch
