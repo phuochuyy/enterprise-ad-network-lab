@@ -74,7 +74,9 @@
       $ErrorActionPreference = 'Stop'
       $Ansible.Changed = $false
       $r = Get-DhcpServerv4Reservation -ScopeId $Scope -ErrorAction SilentlyContinue | Where-Object IPAddress -eq $Ip
-      if ($r -and ($r.ClientId -ne $Mac.ToLower() -or $r.Name -ne $Name)) {
+      # The server rewrites the reservation name with the client's FQDN when it takes the lease
+      # (option 81): compare the host part only, or every run would delete and re-add it.
+      if ($r -and ($r.ClientId -ne $Mac.ToLower() -or ($r.Name -split '\.')[0] -ne $Name)) {
           Remove-DhcpServerv4Reservation -ScopeId $Scope -ClientId $r.ClientId; $r = $null
       }
       if (-not $r) {

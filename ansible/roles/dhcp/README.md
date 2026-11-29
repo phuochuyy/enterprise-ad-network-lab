@@ -36,3 +36,7 @@ down in turn, and clients at both sites still get a correct lease from the survi
      had no DHCP case; only the end-to-end failover test found it.
 4. **Observed behaviour, not a bug:** in COMMUNICATION INTERRUPTED the surviving server answered
    *every* client within a second, not only the half of the hash range it normally owns.
+5. **The server renames reservations.** When br-cl01 takes its reserved lease, the DHCP server
+   overwrites the reservation name `br-cl01` with the FQDN the client sends (option 81). The
+   role compared the name exactly, so every run after a client boot deleted and re-added the
+   reservation (`changed=2`, and the active lease was dropped). Only the host part is compared.
