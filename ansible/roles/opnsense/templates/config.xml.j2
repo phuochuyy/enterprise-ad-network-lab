@@ -46,7 +46,7 @@
       <authorizedkeys>{{ opnsense_root_authorized_key | b64encode }}</authorizedkeys>
     </user>
     <timezone>{{ opnsense_timezone }}</timezone>
-    <timeservers>0.opnsense.pool.ntp.org 1.opnsense.pool.ntp.org</timeservers>
+    <timeservers>{{ opnsense_timeservers | join(' ') }}</timeservers>
     <webgui>
       <protocol>https</protocol>
     </webgui>
