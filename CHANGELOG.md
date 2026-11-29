@@ -5,8 +5,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ## [Unreleased]
 
+## [1.0.0] - 2026-11-29
+
+First release: the two-site lab complete (milestones M0 to M3), every area proven by an automated test or drill against the live lab.
+
 ### Added
 
+- Runbooks (`docs/runbooks/`): DC failure, VPN down, DHCP exhaustion - detection, impact, recovery, verification
+- Runbook drills `scripts/drill.sh dc-failure|vpn-down` (`tests/drills/run.py`): a real failure on the live lab, what keeps working, the detection signals, automatic restore and measured recovery; reports in `docs/runbooks/drills/`
+- `tests/lib/remote.py`: WinRM and SSH helpers shared by the tests and drills
+- README: what is built, the evidence table, how to rebuild from scratch
 - Terraform module `pve-vm` (clone or ISO install, OVMF/TPM, cloud-init) with 6 mocked-provider unit tests
 - Lab environment `terraform/envs/lab`: VLAN-aware site trunks `vmbr10` (HQ) and `vmbr20` (Branch)
 - `scripts/tf.sh`: runs Terraform with the API token loaded from a chmod-600 file
@@ -37,7 +45,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - Linux member server hq-lnx01 (Ubuntu 24.04) joined with realmd/sssd (role `linux_domain_member`, `playbooks/linux.yml`): logon and sudo by AD group (DL-LNX-Logon, DL-LNX-Sudo), time from the DCs, DNS self-registration; `scripts/linux-join-test.sh`: real SSH logons with the AD password, sudo per group, Kerberos SSO to SSH (GSSAPI) and to an SMB share on hq-fs01 (`docs/linux/join-test-report.md`)
 - `tests/lib/pve.py`: Proxmox API helpers shared by the lab tests
 - `scripts/host/lab-routes`: host routes into the site supernets via the firewall WANs (ifupdown hook)
-- Firewall policy test (`scripts/fw-policy-test.sh`, `tests/firewall/policy.yml`): 57 cases: inter-VLAN, cross-site over the tunnel, WAN exposure, remote-access VPN, TCP traceroute through the tunnel; real traffic from probe VMs, report in `docs/network/policy-test-report.md`
+- Firewall policy test (`scripts/fw-policy-test.sh`, `tests/firewall/policy.yml`): 58 cases: inter-VLAN, cross-site over the tunnel, WAN exposure, remote-access VPN, TCP traceroute through the tunnel; real traffic from probe VMs, report in `docs/network/policy-test-report.md`
 
 ### Fixed
 
@@ -47,3 +55,4 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - DHCP reservations were deleted and re-added on every run after the client took its lease: the server rewrites the reservation name with the client's FQDN; only the host part is compared now
 - `pve-vm`: an empty cloud-init `dns` block showed as a change on every plan for DHCP clients; it is now only written when DNS is set (unit test)
 - Windows 11 clones unreachable: WinRM delayed start, Public network profile, and OOBE renaming the machine to `DESKTOP-XXXX`
+- `linux_domain_member`: sssd stayed down after a failed restart (the handler only runs on a config change) - the role now also ensures sssd is running; `sssd-dbus` added for the InfoPipe responder that `sssctl domain-status` needs
