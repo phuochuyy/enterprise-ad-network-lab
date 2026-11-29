@@ -117,7 +117,7 @@ pitfalls in its README). The last run's result: [`docs/ad/health-report.md`](ad/
 | Roles | all FSMO, GC, DNS | GC, DNS |
 | DNS forwarder | hq-fw01 (Unbound) | br-fw01 (Unbound) |
 | Resolver order | br-dc01, self | hq-dc01, self |
-| Time | hq-fw01 NTP (PDC) | domain hierarchy |
+| Time | hq-fw01 NTP (PDC), which follows the host's chrony | domain hierarchy |
 
 ### DHCP
 
@@ -180,7 +180,8 @@ Keys live in `~/.config/lab/secrets.json` (`scripts/lab-secrets.sh`).
   (e.g. Users → DCs: DNS 53, Kerberos 88, LDAP 389/636, SMB 445, RPC 135 + dynamic range).
 - Management VLAN reachable only from the admin host (10.10.10.1) and the VPN remote-access pool.
 - DNS: clients → DCs → OPNsense Unbound → upstream. No client talks to the Internet DNS directly.
-- Time: hq-dc01 (PDC emulator) syncs from OPNsense NTP; all domain members follow the domain hierarchy.
+- Time: the firewalls sync from the Proxmox host's chrony (10.10.10.1, public pool as fallback);
+  hq-dc01 (PDC emulator) syncs from OPNsense NTP; all domain members follow the domain hierarchy.
 
 ## Admin access path
 

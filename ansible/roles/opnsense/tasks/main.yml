@@ -100,6 +100,17 @@
   delay: 5
   when: opnsense_wg_instances | length > 0
 
+# The forest's clock starts here (PDC -> members). A firewall that answers NTP from its own free
+# running clock (orphan mode) is worse than none: nothing downstream notices. Require a selected
+# upstream peer ('*' in ntpq) - it takes a few polls after a restart.
+- name: Ntpd is synchronised to an upstream server
+  ansible.builtin.command: ntpq -pn
+  register: opnsense_ntpq
+  changed_when: false
+  until: opnsense_ntpq.stdout_lines | select('match', '^\\*') | list | length > 0
+  retries: 30
+  delay: 10
+
 - name: Read running DHCP relays
   ansible.builtin.command: pgrep -lf /usr/local/sbin/dhcrelay
   register: opnsense_dhcrelay
