@@ -60,6 +60,24 @@ the duration and the error. The records survive an aborted rollout. `tests/patch
 renders the run, and `tests/patching/gate_test.py` judges the gate test. Both have unit tests in
 CI (`python-unit`).
 
+## First run (2026-12-01)
+
+| Host | Before | After | Time |
+| --- | --- | --- | --- |
+| hq-lnx01 | packages upgraded, rebooted (kernel 6.8.0-151) | no pending package | 31 s |
+| br-dc01 | 20348.587 | 20348.2113 | 12 min 18 s |
+| hq-fs01 | 20348.587 | 20348.2113 | 7 min 38 s |
+| hq-dc01 | 20348.587 | 20348.2113 | 12 min 46 s |
+| br-cl01 | 26100.9457 | 26100.9974 (2026-11 security update) | 37 min |
+
+Reports: [patch-report.md](patch-report.md) (servers) and [patch-report-client.md](patch-report-client.md).
+
+- **br-cl01 was patched in a separate run.** It was busy installing RSAT.
+- **The first attempt stopped after hq-lnx01, as designed.** `--limit` also excluded the implicit localhost, so the record directory was never created. Records now create their own directory.
+- **Known gap ([#47](https://github.com/phuochuyy/enterprise-ad-network-lab/issues/47)).**
+  - Windows Update offers the Server 2022 evaluation hosts nothing after the 2023-11 LCU, although KB5126655 (20348.5761) exists.
+  - Windows 11 on the same network gets current updates.
+
 ## Starting point
 
 The Windows templates were built from the February 2023 media (build 20348.587) and had never
