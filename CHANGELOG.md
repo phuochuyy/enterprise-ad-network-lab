@@ -12,9 +12,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
   - `scripts/host/lab-mem.py` (`budget`, `preflight`, `watch`, `report`, `pressure`), with unit tests in CI (`python-unit`).
   - Host config templates for ksmtuned, zram and sysctl.
 - Ballooning floors for the non-Tier-0 VMs: hq-fs01 1536 MB, hq-lnx01 512 MB, br-cl01 2048 MB.
+- zram A/B on the 12-VM profile (ADR-0006, now Accepted): disk swap 63.8% without zram, 30.3% with it. zram is part of the host baseline.
+- `lab-mem.py`:
+  - `preflight --extra-mb` (VMs a test will create);
+  - the guardrail limits **disk** swap;
+  - the budget counts zram at a 2:1 ratio (27.9 GB).
+- `test-all.sh` refuses to start when its probes would not fit, records host memory (`docs/capacity/test-all.md`) and logs the memory pressure before each suite.
 
 ### Changed
 
+- hq-dc01 right-sized from 2560 to 2048 MB, the same as br-dc01 (measured commit about 1.4 GB).
 - Module `pve-vm`: `started` applies at creation only (`ignore_changes`), so an apply never starts VMs that a RAM profile stopped.
 
 ## [1.0.0] - 2026-11-29
