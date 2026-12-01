@@ -1,0 +1,68 @@
+# Windows LAPS: schema (once per forest), the computers' right to write their own password,
+# the delegated readers, and the policy GPO on the lower-tier OUs. The DCs are not in scope
+# (their DSRM password stays in the lab secrets: the DC restore drill of hyperv-ha-dr-lab uses it).
+- name: Windows LAPS schema attributes
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $schema = (Get-ADRootDSE).schemaNamingContext
+      $have = Get-ADObject -SearchBase $schema -Filter "lDAPDisplayName -eq 'msLAPS-EncryptedPassword'"
+      $Ansible.Changed = -not $have
+      if ($Ansible.Changed) { Update-LapsADSchema -Confirm:$false }
+
+- name: LAPS readers (domain local, OU=Resources)
+  microsoft.ad.group:
+    name: "{{ laps.readers }}"
+    scope: domainlocal
+    category: security
+    path: "OU=Resources,OU=Groups,OU=CORP,{{ ad_domain_dn }}"
+    description: Read and decrypt Windows LAPS passwords of servers and workstations
+    members:
+      set: "{{ laps.reader_members }}"
+
+- name: Computers write their own LAPS password; readers may read it
+  ansible.windows.win_powershell:
+    parameters:
+      OusJson: "{{ ad_lower_tier_ous | map('regex_replace', '$', ',' ~ ad_domain_dn) | list | to_json }}"
+      Reader: "{{ ad_netbios }}\\{{ laps.readers }}"
+    script: |
+      param([string]$OusJson, [string]$Reader)
+      $ErrorActionPreference = 'Stop'
+      Import-Module ActiveDirectory
+      $Ansible.Changed = $false
+      $schema = (Get-ADRootDSE).schemaNamingContext
+      $guid = { param($n) [Guid](Get-ADObject -SearchBase $schema -Filter "lDAPDisplayName -eq '$n'" -Properties schemaIDGUID).schemaIDGUID }
+      # What the two cmdlets grant (measured): SELF writes msLAPS-Password (and the expiry); the
+      # readers get ReadProperty + ExtendedRight on msLAPS-EncryptedPassword (and the others).
+      $selfAttr = & $guid 'msLAPS-Password'
+      $readAttr = & $guid 'msLAPS-EncryptedPassword'
+      foreach ($ou in ($OusJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          $aces = (Get-Acl "AD:$ou").Access
+          if (-not ($aces | Where-Object { $_.ObjectType -eq $selfAttr -and $_.IdentityReference -eq 'NT AUTHORITY\SELF' -and
+                  $_.ActiveDirectoryRights -match 'WriteProperty' })) {
+              Set-LapsADComputerSelfPermission -Identity $ou | Out-Null; $Ansible.Changed = $true
+          }
+          if (-not ($aces | Where-Object { $_.ObjectType -eq $readAttr -and $_.IdentityReference -eq $Reader -and
+                  $_.ActiveDirectoryRights -match 'ExtendedRight' })) {
+              Set-LapsADReadPasswordPermission -Identity $ou -AllowedPrincipals $Reader | Out-Null; $Ansible.Changed = $true
+          }
+      }
+
+- name: LAPS policy GPO on the lower-tier OUs
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ laps.gpo }}"
+      LinksJson: "{{ ad_lower_tier_ous | map('regex_replace', '$', ',' ~ ad_domain_dn) | list | to_json }}"
+      ValuesJson: "{{ laps['values'] | to_json }}"
+    script: "{{ ad_hardening_params }}\n{{ lookup('ansible.builtin.file', 'GpoTools.ps1') }}\n{{ ad_hardening_script }}"
+  vars:
+    ad_hardening_params: 'param([string]$Name, [string]$LinksJson, [string]$ValuesJson)'
+    ad_hardening_script: |
+      $ErrorActionPreference = 'Stop'
+      $gpo = Get-LabGpo -Name $Name -Status UserSettingsDisabled
+      foreach ($v in ($ValuesJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          Set-LabGpoRegistryValue -Gpo $gpo -Key 'HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\LAPS' `
+              -ValueName $v.name -Type $v.type -Value $v.value
+      }
+      Set-LabGpoLink -Gpo $gpo -Targets ($LinksJson | ConvertFrom-Json | ForEach-Object { $_ })
+      $Ansible.Changed = $script:LabChanged

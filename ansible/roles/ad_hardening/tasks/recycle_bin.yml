@@ -1,0 +1,11 @@
+# Forest-wide and irreversible by design (Microsoft offers no "disable"): deleted objects keep
+# every attribute - group memberships, SID - for the deleted object lifetime (180 days).
+- name: AD Recycle Bin is enabled
+  ansible.windows.win_powershell:
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $f = Get-ADOptionalFeature -Identity 'Recycle Bin Feature'
+      $Ansible.Changed = $f.EnabledScopes.Count -eq 0
+      if ($Ansible.Changed) {
+          Enable-ADOptionalFeature -Identity $f -Scope ForestOrConfigurationSet -Target (Get-ADForest).Name -Confirm:$false
+      }

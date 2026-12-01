@@ -1,0 +1,28 @@
+# A client gets its policy from a DC of its own site; a GPO changed on hq-dc01 reaches br-dc01 on
+# the next inter-site replication (site link: 15 min). The first logon test ran inside that
+# window and found no baseline on br-cl01. Replicate now and wait until every DC serves the same
+# GPO versions in AD and in SYSVOL. Parameter: gpo_baseline_converge_names (GPO display names).
+- name: Every DC serves the same GPO versions (replication converged)
+  ansible.windows.win_powershell:
+    parameters:
+      NamesJson: "{{ gpo_baseline_converge_names | to_json }}"
+      DcsJson: "{{ groups['domain_controllers'] | map('regex_replace', '$', '.' ~ ad_domain) | list | to_json }}"
+    script: |
+      param([string]$NamesJson, [string]$DcsJson)
+      $Ansible.Changed = $false
+      repadmin /syncall /AdeP | Out-Null
+      $names = @($NamesJson | ConvertFrom-Json | ForEach-Object { $_ })
+      $dcs = @($DcsJson | ConvertFrom-Json | ForEach-Object { $_ })
+      $deadline = (Get-Date).AddMinutes(15)
+      while ($true) {
+          $views = foreach ($dc in $dcs) {
+              ($names | ForEach-Object {
+                  $g = Get-GPO -Name $_ -Server $dc -ErrorAction SilentlyContinue
+                  "$_=$($g.User.DSVersion)/$($g.User.SysvolVersion)/$($g.Computer.DSVersion)/$($g.Computer.SysvolVersion)"
+              }) -join ';'
+          }
+          $consistent = ($views | Select-Object -Unique).Count -eq 1 -and $views[0] -notmatch '=/'
+          if ($consistent) { break }
+          if ((Get-Date) -gt $deadline) { throw "GPO versions differ between DCs: $($views -join ' | ')" }
+          Start-Sleep -Seconds 20
+      }

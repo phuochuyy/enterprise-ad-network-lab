@@ -109,3 +109,98 @@ gpo_retired: [CORP-C-RemovableStorageDeny]
 
 # Services the patch gates require running before and after patching (playbooks/patch.yml).
 health_services: [NTDS, DNS, Netlogon, Kdc, DHCPServer, W32Time]
+
+# --- AD hardening (issue #33, docs/hardening/README.md, ADR-0008) ------------------------------
+# Tiered admin model. Tier 0 = the forest: DCs, AD, the accounts that administer it. Named Tier 0
+# admins live in OU=Admin, are Domain Admins through ad_tier0.group, sit in Protected Users (no
+# NTLM, no delegation, no cached credentials, 4 h TGT) and get the Tier 0 password policy. They
+# are DENIED every logon type on member servers and workstations (CORP-C-Tier0-LogonRestrictions),
+# so their credentials never land on a lower-tier host.
+# The built-in Administrator is the break-glass account and the automation identity (Ansible,
+# tests: NTLM over WinRM); it is the one documented exception (ADR-0008) until certificate-based
+# WinRM (AD CS, #35) lets automation move to Kerberos and a Tier 1 account.
+ad_tier0:
+  group: G-Tier0-Admins
+  admins:
+    - { name: t0.admin01, given: Tier0, surname: Admin01 }
+
+# Fine-grained password policy for Tier 0 (the domain policy - ad_password_policy - stays at 12).
+ad_tier0_pso:
+  name: PSO-Tier0-Admins
+  precedence: 10
+  min_length: 16
+  history: 24
+  max_age_days: 180
+  min_age_days: 1
+  lockout_threshold: 5
+  lockout_duration_minutes: 30
+  lockout_window_minutes: 30
+
+# Lower-tier OUs: Tier 0 is denied here, Windows LAPS manages the local Administrator here.
+ad_lower_tier_ous:
+  - OU=Servers,OU=HQ,OU=CORP
+  - OU=Servers,OU=Branch,OU=CORP
+  - OU=Workstations,OU=HQ,OU=CORP
+  - OU=Workstations,OU=Branch,OU=CORP
+
+gpo_tier0_restrictions:
+  name: CORP-C-Tier0-LogonRestrictions
+  rights: [SeDenyInteractiveLogonRight, SeDenyRemoteInteractiveLogonRight, SeDenyNetworkLogonRight,
+           SeDenyBatchLogonRight, SeDenyServiceLogonRight]
+
+# Windows LAPS (built in since the April 2023 CU - the patch pipeline, #34, brought every server
+# to 20348.2113). Passwords are encrypted in AD; only laps.readers can read AND decrypt them.
+laps:
+  readers: DL-LAPS-Read
+  reader_members: [G-IT-Admins, Domain Admins]
+  gpo: CORP-C-LAPS
+  # HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\LAPS (the Windows LAPS GPO path)
+  values:
+    - { name: BackupDirectory, type: DWord, value: 2, why: Back up the password to Active Directory }
+    - { name: PasswordComplexity, type: DWord, value: 4, why: Large + small letters + numbers + specials }
+    - { name: PasswordLength, type: DWord, value: 20, why: 20 characters }
+    - { name: PasswordAgeDays, type: DWord, value: 30, why: Rotate every 30 days }
+    - { name: ADPasswordEncryptionEnabled, type: DWord, value: 1, why: Encrypt the password in AD (DFL 2016+) }
+    - { name: ADPasswordEncryptionPrincipal, type: String, value: "CORP\\DL-LAPS-Read", why: Who may decrypt }
+    - { name: PostAuthenticationActions, type: DWord, value: 3, why: After use - reset the password and log off }
+    - { name: PostAuthenticationResetDelay, type: DWord, value: 8, why: ... 8 hours after the first use }
+
+# Advanced audit policy (Microsoft security baseline for Windows Server 2022, the subcategories
+# the baseline sets). Linked to the Domain Controllers OU and OU=CORP (every server and client).
+# value: 1 = Success, 2 = Failure, 3 = Success and Failure. Names are auditpol's English names;
+# the GUIDs are looked up on the DC (auditpol /list /subcategory:* /v).
+gpo_audit:
+  name: CORP-C-AuditPolicy
+  links: ["OU=Domain Controllers", "OU=CORP"]
+  security_log_max_kb: 196608
+  subcategories:
+    - { name: Credential Validation, value: 3 }
+    - { name: Kerberos Authentication Service, value: 3 }
+    - { name: Kerberos Service Ticket Operations, value: 3 }
+    - { name: Computer Account Management, value: 1 }
+    - { name: Other Account Management Events, value: 1 }
+    - { name: Security Group Management, value: 1 }
+    - { name: User Account Management, value: 3 }
+    - { name: Plug and Play Events, value: 1 }
+    - { name: Process Creation, value: 1 }
+    - { name: Directory Service Access, value: 2 }
+    - { name: Directory Service Changes, value: 1 }
+    - { name: Account Lockout, value: 2 }
+    - { name: Group Membership, value: 1 }
+    - { name: Logon, value: 3 }
+    - { name: Logoff, value: 1 }
+    - { name: Other Logon/Logoff Events, value: 3 }
+    - { name: Special Logon, value: 1 }
+    - { name: Detailed File Share, value: 2 }
+    - { name: File Share, value: 3 }
+    - { name: Other Object Access Events, value: 3 }
+    - { name: Removable Storage, value: 3 }
+    - { name: Audit Policy Change, value: 1 }
+    - { name: Authentication Policy Change, value: 1 }
+    - { name: MPSSVC Rule-Level Policy Change, value: 3 }
+    - { name: Other Policy Change Events, value: 2 }
+    - { name: Sensitive Privilege Use, value: 3 }
+    - { name: Other System Events, value: 3 }
+    - { name: Security State Change, value: 1 }
+    - { name: Security System Extension, value: 1 }
+    - { name: System Integrity, value: 3 }

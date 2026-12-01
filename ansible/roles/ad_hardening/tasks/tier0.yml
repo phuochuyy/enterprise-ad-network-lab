@@ -1,0 +1,69 @@
+- name: Tier 0 admin group (global, OU=Admin)
+  microsoft.ad.group:
+    name: "{{ ad_tier0.group }}"
+    scope: global
+    category: security
+    path: "OU=Admin,OU=CORP,{{ ad_domain_dn }}"
+    description: Named Tier 0 administrators - Domain Admins, Protected Users, PSO-Tier0-Admins
+
+- name: Named Tier 0 admins
+  microsoft.ad.user:
+    name: "{{ item.name }}"
+    sam_account_name: "{{ item.name }}"
+    upn: "{{ item.name }}@{{ ad_domain }}"
+    firstname: "{{ item.given }}"
+    surname: "{{ item.surname }}"
+    path: "OU=Admin,OU=CORP,{{ ad_domain_dn }}"
+    password: "{{ lab_secrets.ad_tier0_password }}"
+    update_password: on_create
+    password_never_expires: false
+    enabled: true
+    groups:
+      set: ["{{ ad_tier0.group }}", Domain Users]
+  loop: "{{ ad_tier0.admins }}"
+  loop_control:
+    label: "{{ item.name }}"
+
+# Group nesting: membership of the role is managed in one place (ad_tier0.group).
+- name: Tier 0 group is in Domain Admins and Protected Users
+  microsoft.ad.group:
+    identity: "{{ item }}"
+    members:
+      add: ["{{ ad_tier0.group }}"]
+  loop: [Domain Admins, Protected Users]
+
+- name: Fine-grained password policy for Tier 0
+  ansible.windows.win_powershell:
+    parameters:
+      PsoJson: "{{ ad_tier0_pso | to_json }}"
+      Subject: "{{ ad_tier0.group }}"
+    script: |
+      param([string]$PsoJson, [string]$Subject)
+      $ErrorActionPreference = 'Stop'
+      $p = $PsoJson | ConvertFrom-Json
+      $want = @{
+          Precedence                  = [int]$p.precedence
+          MinPasswordLength           = [int]$p.min_length
+          ComplexityEnabled           = $true
+          ReversibleEncryptionEnabled = $false
+          PasswordHistoryCount        = [int]$p.history
+          MaxPasswordAge              = [TimeSpan]::FromDays($p.max_age_days)
+          MinPasswordAge              = [TimeSpan]::FromDays($p.min_age_days)
+          LockoutThreshold            = [int]$p.lockout_threshold
+          LockoutDuration             = [TimeSpan]::FromMinutes($p.lockout_duration_minutes)
+          LockoutObservationWindow    = [TimeSpan]::FromMinutes($p.lockout_window_minutes)
+      }
+      $Ansible.Changed = $false
+      $pso = Get-ADFineGrainedPasswordPolicy -Filter "Name -eq '$($p.name)'"
+      if (-not $pso) {
+          New-ADFineGrainedPasswordPolicy -Name $p.name -ProtectedFromAccidentalDeletion $true @want
+          $Ansible.Changed = $true
+      } else {
+          $diff = @($want.Keys | Where-Object { $pso.$_ -ne $want[$_] })
+          if ($diff) { Set-ADFineGrainedPasswordPolicy -Identity $pso @want; $Ansible.Changed = $true }
+      }
+      $subjects = @(Get-ADFineGrainedPasswordPolicySubject -Identity $p.name | ForEach-Object Name)
+      if ($subjects -notcontains $Subject) {
+          Add-ADFineGrainedPasswordPolicySubject -Identity $p.name -Subjects $Subject
+          $Ansible.Changed = $true
+      }

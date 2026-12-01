@@ -1,0 +1,24 @@
+# Tier 0 credentials never land on a lower tier: the Tier 0 group is denied every logon type on
+# member servers and workstations (security template, User Rights Assignment). A DENY right wins
+# over any allow, including local Administrators membership.
+- name: Tier 0 logon restrictions GPO (security template)
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ gpo_tier0_restrictions.name }}"
+      Group: "{{ ad_tier0.group }}"
+      RightsJson: "{{ gpo_tier0_restrictions.rights | to_json }}"
+      LinksJson: "{{ ad_lower_tier_ous | map('regex_replace', '$', ',' ~ ad_domain_dn) | list | to_json }}"
+    script: "{{ ad_hardening_params }}\n{{ lookup('ansible.builtin.file', 'GpoTools.ps1') }}\n{{ ad_hardening_script }}"
+  vars:
+    ad_hardening_params: 'param([string]$Name, [string]$Group, [string]$RightsJson, [string]$LinksJson)'
+    ad_hardening_script: |
+      $ErrorActionPreference = 'Stop'
+      $gpo = Get-LabGpo -Name $Name -Status UserSettingsDisabled
+      $sid = (Get-ADGroup -Identity $Group).SID.Value
+      $rights = @{}
+      foreach ($r in ($RightsJson | ConvertFrom-Json | ForEach-Object { $_ })) { $rights[$r] = "*$sid" }
+      $inf = New-LabSecurityTemplate -PrivilegeRights $rights
+      Set-LabGpoMachineFile -Gpo $gpo -RelPath 'Microsoft\Windows NT\SecEdit\GptTmpl.inf' -Content $inf `
+          -Encoding Unicode @LabCseSecurity
+      Set-LabGpoLink -Gpo $gpo -Targets ($LinksJson | ConvertFrom-Json | ForEach-Object { $_ })
+      $Ansible.Changed = $script:LabChanged
