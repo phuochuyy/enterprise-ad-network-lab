@@ -1,0 +1,30 @@
+# CIS-aligned compliance scan (issue #33): HardeningKitty audits every Windows host against the
+# CIS list for its OS (audit only, nothing is changed), then the report with the justified
+# exceptions (docs/hardening/cis-exceptions.yml) is written to docs/hardening/compliance-report.md.
+# Run: scripts/ansible.sh playbooks/compliance.yml
+- name: CIS scan
+  hosts: windows
+  gather_facts: false
+  roles:
+    - cis_scan
+
+- name: Compliance report
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Write docs/hardening/compliance-report.md
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -I
+          - "{{ playbook_dir }}/../../scripts/hardening/compliance_report.py"
+          - "{{ playbook_dir }}/../build/cis"
+          - "{{ playbook_dir }}/../../docs/hardening/cis-exceptions.yml"
+          - "{{ playbook_dir }}/../../docs/hardening/compliance-report.md"
+          - --hosts
+          - "{{ groups['windows'] | join(',') }}"
+          - --dcs
+          - "{{ groups['domain_controllers'] | join(',') }}"
+          - --clients
+          - "{{ groups['workstations'] | join(',') }}"
+      changed_when: true

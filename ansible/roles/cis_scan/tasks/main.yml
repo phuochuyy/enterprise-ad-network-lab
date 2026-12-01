@@ -1,0 +1,45 @@
+# Audit-only scan: HardeningKitty reads the effective settings and changes nothing. The CSV of
+# each host comes back to ansible/build/cis/ (git-ignored); scripts/hardening/compliance_report.py
+# turns them into docs/hardening/compliance-report.md with the justified exceptions.
+- name: Fetch the pinned HardeningKitty release (control node)
+  ansible.builtin.import_tasks: fetch.yml
+
+- name: Scanner directory on the host
+  ansible.windows.win_file:
+    path: "{{ cis_scan_remote_dir }}"
+    state: directory
+
+- name: Module and finding list on the host
+  ansible.windows.win_copy:
+    src: "{{ cis_scan_cache }}/HardeningKitty-{{ cis_scan_version }}/{{ item }}"
+    dest: "{{ cis_scan_remote_dir }}\\{{ item | basename }}"
+  loop:
+    - HardeningKitty.psm1
+    - HardeningKitty.psd1
+    - LICENSE
+    - "lists/{{ cis_scan_list }}"
+  vars:
+    cis_scan_list: "{{ cis_scan_lists['client' if inventory_hostname in groups['workstations'] else 'server'] }}"
+
+- name: Audit the host against the CIS list
+  ansible.windows.win_powershell:
+    parameters:
+      Dir: "{{ cis_scan_remote_dir }}"
+      List: "{{ cis_scan_lists['client' if inventory_hostname in groups['workstations'] else 'server'] }}"
+    script: |
+      param([string]$Dir, [string]$List)
+      $ErrorActionPreference = 'Stop'
+      Import-Module "$Dir\HardeningKitty.psd1" -Force
+      $report = "$Dir\report.csv"
+      Remove-Item $report -ErrorAction SilentlyContinue
+      Invoke-HardeningKitty -Mode Audit -FileFindingList "$Dir\$List" -Report -ReportFile $report `
+          -SkipMachineInformation -SkipLanguageWarning | Out-Null
+      if (-not (Test-Path $report)) { throw 'HardeningKitty wrote no report' }
+      $Ansible.Changed = $false
+      @{ checks = @(Import-Csv $report).Count; list = $List }
+
+- name: Bring the result back
+  ansible.builtin.fetch:
+    src: "{{ cis_scan_remote_dir }}\\report.csv"
+    dest: "{{ cis_scan_results }}/{{ inventory_hostname }}.csv"
+    flat: true

@@ -110,14 +110,14 @@ gpo_retired: [CORP-C-RemovableStorageDeny]
 # Services the patch gates require running before and after patching (playbooks/patch.yml).
 health_services: [NTDS, DNS, Netlogon, Kdc, DHCPServer, W32Time]
 
-# --- AD hardening (issue #33, docs/hardening/README.md, ADR-0008) ------------------------------
+# --- AD hardening (issue #33, docs/hardening/README.md, ADR-0007) ------------------------------
 # Tiered admin model. Tier 0 = the forest: DCs, AD, the accounts that administer it. Named Tier 0
 # admins live in OU=Admin, are Domain Admins through ad_tier0.group, sit in Protected Users (no
 # NTLM, no delegation, no cached credentials, 4 h TGT) and get the Tier 0 password policy. They
 # are DENIED every logon type on member servers and workstations (CORP-C-Tier0-LogonRestrictions),
 # so their credentials never land on a lower-tier host.
 # The built-in Administrator is the break-glass account and the automation identity (Ansible,
-# tests: NTLM over WinRM); it is the one documented exception (ADR-0008) until certificate-based
+# tests: NTLM over WinRM); it is the one documented exception (ADR-0007) until certificate-based
 # WinRM (AD CS, #35) lets automation move to Kerberos and a Tier 1 account.
 ad_tier0:
   group: G-Tier0-Admins
@@ -149,19 +149,26 @@ gpo_tier0_restrictions:
            SeDenyBatchLogonRight, SeDenyServiceLogonRight]
 
 # Windows LAPS (built in since the April 2023 CU - the patch pipeline, #34, brought every server
-# to 20348.2113). Passwords are encrypted in AD; only laps.readers can read AND decrypt them.
+# to 20348.2113). Passwords are encrypted in AD (DFL 2016+). Two scopes, two decryptors:
+# - members and clients: the local Administrator; laps.readers may read AND decrypt it;
+# - domain controllers: the DSRM password (a DC has no local accounts); Tier 0 only (Domain
+#   Admins). The DC restore drill of hyperv-ha-dr-lab does not need it: it works through the
+#   guest agent as SYSTEM.
 laps:
   readers: DL-LAPS-Read
   reader_members: [G-IT-Admins, Domain Admins]
   gpo: CORP-C-LAPS
-  # HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\LAPS (the Windows LAPS GPO path)
+  dc_gpo: CORP-C-LAPS-DSRM
+  dc_decryptor: CORP\Domain Admins
+  # HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\LAPS (the Windows LAPS GPO path);
+  # meets CIS 18.9.25.x. ADPasswordEncryptionPrincipal is added per GPO (who may decrypt).
   values:
     - { name: BackupDirectory, type: DWord, value: 2, why: Back up the password to Active Directory }
     - { name: PasswordComplexity, type: DWord, value: 4, why: Large + small letters + numbers + specials }
     - { name: PasswordLength, type: DWord, value: 20, why: 20 characters }
     - { name: PasswordAgeDays, type: DWord, value: 30, why: Rotate every 30 days }
+    - { name: PwdExpirationProtectionEnabled, type: DWord, value: 1, why: No expiry beyond the policy }
     - { name: ADPasswordEncryptionEnabled, type: DWord, value: 1, why: Encrypt the password in AD (DFL 2016+) }
-    - { name: ADPasswordEncryptionPrincipal, type: String, value: "CORP\\DL-LAPS-Read", why: Who may decrypt }
     - { name: PostAuthenticationActions, type: DWord, value: 3, why: After use - reset the password and log off }
     - { name: PostAuthenticationResetDelay, type: DWord, value: 8, why: ... 8 hours after the first use }
 

@@ -11,7 +11,9 @@
 3. Windows LAPS: each member's local Administrator password is in AD, encrypted, decryptable by
    the readers group only; a rotation changes it, the new one is valid for the local
    Administrator and the old one is not; the delegated reader gets it, a normal user does not.
-4. Audit: every Windows host runs exactly the configured advanced audit subcategories, with
+   Each DC's DSRM password is managed too, decryptable by Domain Admins only.
+4. Every Windows host sits on the DomainAuthenticated network profile (Domain firewall profile).
+   Audit: every Windows host runs exactly the configured advanced audit subcategories, with
    legacy category policy forced off and a large Security log; account changes are audited.
 
 Logons are tested with LogonUser on the host itself (no session is left behind). Everything runs
@@ -208,14 +210,29 @@ def main(hosts_file: str, vars_file: str, report_file: str) -> int:
                         f"catch {{ 'refused: ' + $_.Exception.Message }}")
             ok = got == "read: matches" if should else not got.startswith("read")
             record(ok, "laps", f"{m.name}: {who} {'can' if should else 'cannot'} read the password", got[:90])
-    dcl = dc.ps(f"[bool](Get-LapsADPassword -Identity {t['dc']['name']} -ErrorAction SilentlyContinue)")
-    record(dcl == "False", "laps", "DCs out of LAPS scope (DSRM password stays in the lab secrets)", f"password in AD: {dcl}")
+    # Domain controllers: LAPS manages the DSRM password; only Tier 0 (Domain Admins) decrypts it.
+    for name, d in dcs.items():
+        cur = json.loads(d.ps(f"Get-LapsADPassword -Identity {name} -AsPlainText | Select-Object "
+                              f"@{{n='Source';e={{\"$($_.Source)\"}}}}, AuthorizedDecryptor, "
+                              f"@{{n='Has';e={{[bool]$_.Password}}}} | ConvertTo-Json -Compress") or "null")
+        record(bool(cur) and cur["Source"] == "EncryptedDSRMPassword" and cur["Has"], "laps",
+               f"{name}: DSRM password managed by LAPS, encrypted", f"{cur and cur['Source']}")
+        record(bool(cur) and cur["AuthorizedDecryptor"] == v["laps"]["dc_decryptor"], "laps",
+               f"{name}: only {v['laps']['dc_decryptor']} may decrypt it", f"AuthorizedDecryptor {cur and cur['AuthorizedDecryptor']}")
+        got = d.ps(f"$c = New-Object PSCredential('{dom}\\{t['laps_reader']}', (ConvertTo-SecureString '{user_pw}' -AsPlainText -Force)); "
+                   f"try {{ $r = Get-LapsADPassword -Identity {name} -AsPlainText -Credential $c -DomainController {name} -ErrorAction Stop; "
+                   f"if ($r.Password) {{ 'read' }} else {{ 'no password' }} }} catch {{ 'refused: ' + $_.Exception.Message }}")
+        record(not got.startswith("read"), "laps", f"{name}: {t['laps_reader']} (Tier 1 LAPS reader) cannot read the DSRM password",
+               got[:90])
 
     # 4. Advanced audit ---------------------------------------------------------------------------
     print("--- audit policy", flush=True)
     label = {1: "Success", 2: "Failure", 3: "Success and Failure"}
     want = {s["name"]: label[s["value"]] for s in v["gpo_audit"]["subcategories"]}
     for h in all_hosts:
+        cat = h.ps("(Get-NetConnectionProfile | ForEach-Object NetworkCategory) -join ','")
+        record(cat == "DomainAuthenticated", "firewall", f"{h.name}: network profile DomainAuthenticated (Domain firewall profile in force)",
+               cat)
         got = json.loads(h.ps("$m = @{}; auditpol /get /category:* /r | ConvertFrom-Csv | ForEach-Object { "
                               "$m[$_.Subcategory.Trim()] = $_.'Inclusion Setting' }; $m | ConvertTo-Json -Compress"))
         bad = [f"{k}: {got.get(k)}" for k, w in want.items() if got.get(k) != w]

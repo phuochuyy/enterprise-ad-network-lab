@@ -1,0 +1,74 @@
+# CIS baseline GPOs on the forest root DC. The values are computed on the control node from the
+# pinned finding lists and the exception register; the DC writes them into the GPOs.
+- name: Finding lists on the control node
+  ansible.builtin.include_role:
+    name: cis_scan
+    tasks_from: fetch
+    public: true
+
+- name: Overrides for the generator (control node)
+  delegate_to: localhost
+  become: false # control node; the play may run with become on the DC
+  run_once: true
+  ansible.builtin.copy:
+    content: "{{ cis_baseline_overrides | to_json }}"
+    dest: "{{ cis_scan_cache }}/overrides.json"
+    mode: "0644"
+
+- name: Compute each GPO's values (control node)
+  delegate_to: localhost
+  become: false # control node; the play may run with become on the DC
+  run_once: true
+  ansible.builtin.command:
+    argv:
+      - "{{ ansible_playbook_python }}"
+      - -I
+      - "{{ playbook_dir }}/../../scripts/hardening/cis_baseline.py"
+      - "{{ cis_scan_cache }}/HardeningKitty-{{ cis_scan_version }}/lists/{{ cis_scan_lists[item.list] }}"
+      - "{{ playbook_dir }}/../../docs/hardening/cis-exceptions.yml"
+      - "{{ item.profile }}"
+      - "{{ cis_scan_cache }}/overrides.json"
+  loop: "{{ cis_baseline_gpos }}"
+  loop_control:
+    label: "{{ item.name }}"
+  register: cis_baseline_values
+  changed_when: false
+
+- name: CIS baseline GPO
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ item.item.name }}"
+      LinksJson: "{{ item.item.links | map('regex_replace', '$', ',' ~ ad_domain_dn) | list | to_json }}"
+      SetJson: "{{ (values.set | rejectattr('key', 'match', cis_baseline_elsewhere_re) | list
+                   + cis_baseline_extra[item.item.profile] | default([])) | to_json }}"
+      RemoveJson: "{{ values.remove | to_json }}"
+    script: "{{ cis_baseline_params }}\n{{ lookup('ansible.builtin.file', role_path ~ '/../ad_hardening/files/GpoTools.ps1') }}\n{{ cis_baseline_script }}"
+  vars:
+    values: "{{ item.stdout | from_json }}"
+    cis_baseline_elsewhere_re: "(?i)^({{ cis_baseline_managed_elsewhere | map('regex_escape') | join('|') }})$"
+    cis_baseline_params: 'param([string]$Name, [string]$LinksJson, [string]$SetJson, [string]$RemoveJson)'
+    cis_baseline_script: |
+      $ErrorActionPreference = 'Stop'
+      $gpo = Get-LabGpo -Name $Name -Status UserSettingsDisabled
+      foreach ($v in ($SetJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          Set-LabGpoRegistryValue -Gpo $gpo -Key $v.key -ValueName $v.name -Type $v.type -Value $v.value
+      }
+      foreach ($v in ($RemoveJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          if (Get-GPRegistryValue -Guid $gpo.Id -Key $v.key -ValueName $v.name -ErrorAction SilentlyContinue) {
+              Remove-GPRegistryValue -Guid $gpo.Id -Key $v.key -ValueName $v.name | Out-Null
+              $script:LabChanged = $true
+          }
+      }
+      Set-LabGpoLink -Gpo $gpo -Targets ($LinksJson | ConvertFrom-Json | ForEach-Object { $_ })
+      $Ansible.Changed = $script:LabChanged
+      @{ set = @($SetJson | ConvertFrom-Json).Count; removed_checked = @($RemoveJson | ConvertFrom-Json).Count }
+  loop: "{{ cis_baseline_values.results }}"
+  loop_control:
+    label: "{{ item.item.name }}"
+
+- name: Every DC serves the same versions of the CIS GPOs
+  ansible.builtin.include_role:
+    name: gpo_baseline
+    tasks_from: converge
+  vars:
+    gpo_baseline_converge_names: "{{ cis_baseline_gpos | map(attribute='name') | list }}"

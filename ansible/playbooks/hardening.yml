@@ -1,7 +1,8 @@
-# AD hardening and compliance (issue #33, docs/hardening/README.md, ADR-0008):
+# AD hardening and compliance (issue #33, docs/hardening/README.md, ADR-0007):
 # Recycle Bin, tiered admin model, Protected Users, Tier 0 password policy, Windows LAPS, Tier 0
-# logon restrictions, advanced audit policy - then every Windows host applies the policy now
-# instead of at the next refresh (up to 90 min), and LAPS takes over the local Administrator.
+# logon restrictions, advanced audit policy, CIS baseline GPOs - then every Windows host applies
+# the policy now instead of at the next refresh (up to 90 min), and LAPS takes over the local
+# Administrator (members) or the DSRM password (DCs).
 # Proof: scripts/hardening-test.sh. Compliance scan: playbooks/compliance.yml.
 # Run: scripts/ansible.sh playbooks/hardening.yml
 - name: AD hardening on the forest root DC
@@ -10,6 +11,7 @@
   become: true # see group_vars/domain_controllers.yml (double hop)
   roles:
     - ad_hardening
+    - cis_baseline
 
 - name: Every Windows host applies the computer policy now
   hosts: windows
@@ -19,10 +21,40 @@
       ansible.windows.win_command: gpupdate /target:computer /force
       changed_when: false
 
-    - name: LAPS processes the new policy (members; the DCs are out of LAPS scope)
+    - name: LAPS processes the new policy
       ansible.windows.win_powershell:
         script: |
           $ErrorActionPreference = 'Stop'
           Invoke-LapsPolicyProcessing
           $Ansible.Changed = $false
-      when: inventory_hostname not in groups['domain_controllers']
+
+# AlwaysExpectDomainController (CIS DC GPO, cis_baseline_extra) takes effect when NLA starts:
+# restarting NlaSvc hangs in StopPending (measured, 100 s), a reboot works - both DCs came back
+# DomainAuthenticated within 70 s. So a DC still on another profile reboots, one at a time.
+- name: Domain controllers on the DomainAuthenticated network profile
+  hosts: domain_controllers
+  gather_facts: false
+  serial: 1
+  tasks:
+    - name: Current network profile
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          @(Get-NetConnectionProfile | ForEach-Object { [string]$_.NetworkCategory })
+      register: hardening_profile
+
+    - name: Reboot so NLA starts expecting the domain
+      ansible.windows.win_reboot:
+        reboot_timeout: 900
+        msg: AlwaysExpectDomainController takes effect at boot (issue 33)
+      when: hardening_profile.output | reject('equalto', 'DomainAuthenticated') | list | length > 0
+
+    - name: DomainAuthenticated now
+      ansible.windows.win_powershell:
+        script: |
+          $Ansible.Changed = $false
+          $deadline = (Get-Date).AddMinutes(5)
+          while (@(Get-NetConnectionProfile | Where-Object NetworkCategory -ne 'DomainAuthenticated')) {
+              if ((Get-Date) -gt $deadline) { throw "network profile: $((Get-NetConnectionProfile).NetworkCategory)" }
+              Start-Sleep -Seconds 10
+          }

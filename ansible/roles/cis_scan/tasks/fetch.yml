@@ -1,0 +1,22 @@
+# The pinned HardeningKitty release on the control node (shared with role cis_baseline).
+- name: Fetch the pinned HardeningKitty release (control node)
+  delegate_to: localhost
+  become: false # control node; the play may run with become on the DC
+  run_once: true
+  block:
+    - name: Cache directory
+      ansible.builtin.file:
+        path: "{{ cis_scan_cache }}"
+        state: directory
+        mode: "0755"
+    - name: Download and verify the release archive
+      ansible.builtin.get_url:
+        url: "{{ cis_scan_url }}"
+        dest: "{{ cis_scan_cache }}/{{ cis_scan_version }}.tar.gz"
+        checksum: "sha256:{{ cis_scan_sha256 }}"
+        mode: "0644"
+    - name: Unpack
+      ansible.builtin.unarchive:
+        src: "{{ cis_scan_cache }}/{{ cis_scan_version }}.tar.gz"
+        dest: "{{ cis_scan_cache }}"
+        creates: "{{ cis_scan_cache }}/HardeningKitty-{{ cis_scan_version }}/HardeningKitty.psm1"

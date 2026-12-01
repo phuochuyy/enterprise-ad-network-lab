@@ -1,6 +1,6 @@
 # Windows LAPS: schema (once per forest), the computers' right to write their own password,
-# the delegated readers, and the policy GPO on the lower-tier OUs. The DCs are not in scope
-# (their DSRM password stays in the lab secrets: the DC restore drill of hyperv-ha-dr-lab uses it).
+# the delegated readers, and the policy GPOs: local Administrator on the lower-tier OUs (readers:
+# laps.readers), DSRM password on the Domain Controllers OU (Tier 0 decrypts only).
 - name: Windows LAPS schema attributes
   ansible.windows.win_powershell:
     script: |
@@ -24,9 +24,10 @@
   ansible.windows.win_powershell:
     parameters:
       OusJson: "{{ ad_lower_tier_ous | map('regex_replace', '$', ',' ~ ad_domain_dn) | list | to_json }}"
+      DcOu: "OU=Domain Controllers,{{ ad_domain_dn }}"
       Reader: "{{ ad_netbios }}\\{{ laps.readers }}"
     script: |
-      param([string]$OusJson, [string]$Reader)
+      param([string]$OusJson, [string]$DcOu, [string]$Reader)
       $ErrorActionPreference = 'Stop'
       Import-Module ActiveDirectory
       $Ansible.Changed = $false
@@ -36,25 +37,35 @@
       # readers get ReadProperty + ExtendedRight on msLAPS-EncryptedPassword (and the others).
       $selfAttr = & $guid 'msLAPS-Password'
       $readAttr = & $guid 'msLAPS-EncryptedPassword'
-      foreach ($ou in ($OusJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+      foreach ($ou in @($OusJson | ConvertFrom-Json | ForEach-Object { $_ }) + $DcOu) {
           $aces = (Get-Acl "AD:$ou").Access
           if (-not ($aces | Where-Object { $_.ObjectType -eq $selfAttr -and $_.IdentityReference -eq 'NT AUTHORITY\SELF' -and
                   $_.ActiveDirectoryRights -match 'WriteProperty' })) {
               Set-LapsADComputerSelfPermission -Identity $ou | Out-Null; $Ansible.Changed = $true
           }
+          if ($ou -eq $DcOu) { continue } # DSRM passwords: Domain Admins only (they hold the right already)
           if (-not ($aces | Where-Object { $_.ObjectType -eq $readAttr -and $_.IdentityReference -eq $Reader -and
                   $_.ActiveDirectoryRights -match 'ExtendedRight' })) {
               Set-LapsADReadPasswordPermission -Identity $ou -AllowedPrincipals $Reader | Out-Null; $Ansible.Changed = $true
           }
       }
 
-- name: LAPS policy GPO on the lower-tier OUs
+- name: LAPS policy GPOs
   ansible.windows.win_powershell:
     parameters:
-      Name: "{{ laps.gpo }}"
-      LinksJson: "{{ ad_lower_tier_ous | map('regex_replace', '$', ',' ~ ad_domain_dn) | list | to_json }}"
-      ValuesJson: "{{ laps['values'] | to_json }}"
+      Name: "{{ item.name }}"
+      LinksJson: "{{ item.links | map('regex_replace', '$', ',' ~ ad_domain_dn) | list | to_json }}"
+      ValuesJson: "{{ (laps['values'] + item.extra + [{'name': 'ADPasswordEncryptionPrincipal', 'type': 'String', 'value': item.decryptor}]) | to_json }}"
     script: "{{ ad_hardening_params }}\n{{ lookup('ansible.builtin.file', 'GpoTools.ps1') }}\n{{ ad_hardening_script }}"
+  loop:
+    - { name: "{{ laps.gpo }}", links: "{{ ad_lower_tier_ous }}", decryptor: "{{ ad_netbios }}\\{{ laps.readers }}", extra: [] }
+    # A DC has no local accounts: ADBackupDSRMPassword makes LAPS manage the DSRM password (default 0).
+    - name: "{{ laps.dc_gpo }}"
+      links: ["OU=Domain Controllers"]
+      decryptor: "{{ laps.dc_decryptor }}"
+      extra: [{ name: ADBackupDSRMPassword, type: DWord, value: 1 }]
+  loop_control:
+    label: "{{ item.name }} -> {{ item.decryptor }}"
   vars:
     ad_hardening_params: 'param([string]$Name, [string]$LinksJson, [string]$ValuesJson)'
     ad_hardening_script: |

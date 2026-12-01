@@ -28,7 +28,16 @@ function Set-LabGpoRegistryValue($Gpo, [string]$Key, [string]$ValueName, [string
     $cur = Get-GPRegistryValue -Guid $Gpo.Id -Key $Key -ValueName $ValueName -ErrorAction SilentlyContinue
     $want = if ($Type -eq 'DWord') { [int]$Value } else { [string]$Value }
     if ($null -eq $cur -or $cur.Type -ne $Type -or $cur.Value -ne $want) {
-        Set-GPRegistryValue -Guid $Gpo.Id -Key $Key -ValueName $ValueName -Type $Type -Value $want | Out-Null
+        # Each call rewrites Registry.pol in SYSVOL; hundreds in a row meet the file still held by
+        # the previous write's readers (DFSR, antivirus) - measured: E_ACCESSDENIED on a random
+        # value, a different one on every run. Retry with a short backoff.
+        for ($try = 1; ; $try++) {
+            try { Set-GPRegistryValue -Guid $Gpo.Id -Key $Key -ValueName $ValueName -Type $Type -Value $want | Out-Null; break }
+            catch [UnauthorizedAccessException] {
+                if ($try -ge 6) { throw "$($Gpo.DisplayName): $Key\$ValueName = '$want': $($_.Exception.Message) ($try tries)" }
+                Start-Sleep -Milliseconds (500 * $try)
+            }
+        }
         $script:LabChanged = $true
     }
 }

@@ -1,0 +1,13 @@
+# CIS-aligned baseline scan with HardeningKitty (scipag, MIT licence - checked 2026-12-01,
+# docs/hardening/README.md). Pinned release, verified by SHA-256 before anything runs.
+cis_scan_version: v.0.9.4
+cis_scan_url: https://github.com/scipag/HardeningKitty/archive/refs/tags/{{ cis_scan_version }}.tar.gz
+cis_scan_sha256: a39adf262da5e81c3552238350e97f6aae3931745ded4329989db4cc6e7c8d38
+# Finding list per OS: CIS Microsoft Windows Server 2022 v4.0.0 (Member Server profile with the
+# DC-only items) and CIS Microsoft Windows 11 Enterprise 24H2 (the client is 26100 = 24H2).
+cis_scan_lists:
+  server: finding_list_cis_microsoft_windows_server_2022_22h2_4.0.0_machine.csv
+  client: finding_list_cis_microsoft_windows_11_enterprise_24h2_machine.csv
+cis_scan_cache: "{{ playbook_dir }}/../build/hardeningkitty"
+cis_scan_results: "{{ playbook_dir }}/../build/cis"
+cis_scan_remote_dir: C:\ProgramData\HardeningKitty

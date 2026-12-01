@@ -1,4 +1,4 @@
-# AD hardening (issue #33, docs/hardening/README.md, ADR-0008), on the forest root DC.
+# AD hardening (issue #33, docs/hardening/README.md, ADR-0007), on the forest root DC.
 # Each control is idempotent: a second run reports no change.
 - name: AD Recycle Bin
   ansible.builtin.import_tasks: recycle_bin.yml
@@ -20,4 +20,4 @@
     name: gpo_baseline
     tasks_from: converge
   vars:
-    gpo_baseline_converge_names: ["{{ gpo_tier0_restrictions.name }}", "{{ laps.gpo }}", "{{ gpo_audit.name }}"]
+    gpo_baseline_converge_names: ["{{ gpo_tier0_restrictions.name }}", "{{ laps.gpo }}", "{{ laps.dc_gpo }}", "{{ gpo_audit.name }}"]
