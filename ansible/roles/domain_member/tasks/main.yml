@@ -1,4 +1,20 @@
 # Join a Windows server or client to the domain in the OU given by host var ad_ou, before anything else.
+
+# group_vars connect as CORP\Administrator, because Windows LAPS owns the local Administrator of a
+# joined member (#33). A host that is not joined yet only knows the template's local account.
+- name: Probe the domain identity
+  ansible.windows.win_ping:
+  ignore_unreachable: true
+  register: domain_member_probe
+
+- name: Not joined yet - use the template's local Administrator for the join
+  when: domain_member_probe.unreachable | default(false)
+  block:
+    - name: Switch to the local account
+      ansible.builtin.set_fact:
+        ansible_user: Administrator
+    - name: Reconnect
+      ansible.builtin.meta: reset_connection
 - name: Resolve through the domain controllers (own site first)
   ansible.windows.win_dns_client:
     adapter_names: "*"
@@ -17,3 +33,14 @@
     domain_ou_path: "{{ ad_ou }},{{ ad_domain.split('.') | map('regex_replace', '^', 'DC=') | join(',') }}"
     state: domain
     reboot: true
+
+- name: Joined - back to the domain identity
+  when: domain_member_probe.unreachable | default(false)
+  block:
+    - name: Switch to CORP\Administrator
+      ansible.builtin.set_fact:
+        ansible_user: "{{ ad_netbios }}\\Administrator"
+    - name: Reconnect
+      ansible.builtin.meta: reset_connection
+    - name: The domain identity works
+      ansible.windows.win_ping:
