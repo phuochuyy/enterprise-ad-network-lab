@@ -11,7 +11,9 @@ RING_ORDER = ["patch_ring_1_pilot", "patch_ring_2_branch", "patch_ring_3_hq"]
 
 def load(run_dir: pathlib.Path) -> list[dict]:
     recs = [json.loads(p.read_text()) for p in sorted(run_dir.glob("*.json"))]
-    return sorted(recs, key=lambda r: (RING_ORDER.index(r["ring"]) if r["ring"] in RING_ORDER else 9, r["host"]))
+    # ring order, then the order the hosts were actually patched in (start time)
+    return sorted(recs, key=lambda r: (RING_ORDER.index(r["ring"]) if r["ring"] in RING_ORDER else 9,
+                                       r.get("started", 0), r["host"]))
 
 
 def render(run_dir: pathlib.Path) -> str:
@@ -26,8 +28,9 @@ def render(run_dir: pathlib.Path) -> str:
     out.append("")
     if dry:
         out += ["**Dry run**: gates and orchestration only, nothing was installed.", ""]
+    done = "went through the rollout (nothing installed)" if dry else "patched"
     verdict = "**FAILED**: the rollout stopped at " + ", ".join(r["host"] for r in failed) if failed \
-        else f"**OK**: {len(recs)} hosts patched, every gate passed"
+        else f"**OK**: {len(recs)} hosts {done}, every gate passed"
     out += [f"Result: {verdict}.", ""]
     out += ["| Ring | Host | Before | After | Updates | Rebooted | Snapshot | Time | Result |",
             "| --- | --- | --- | --- | --- | --- | --- | --- | --- |"]

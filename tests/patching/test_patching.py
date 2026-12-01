@@ -54,6 +54,15 @@ class Report(Tmp):
         self.assertIn("- 2026-11 CU (KB1)", md)
         self.assertIn("| yes |", md)  # boot time changed
 
+    def test_patch_order_within_a_ring(self):
+        a = rec("hq-fs01", "patch_ring_3_hq")
+        b = rec("hq-dc01", "patch_ring_3_hq")
+        a["started"], b["started"] = 100, 200  # fs01 first, as in the inventory
+        self.put(a, b)
+        md = report.render(self.dir)
+        self.assertLess(md.index("| hq-fs01"), md.index("| hq-dc01"))
+        self.assertIn("went through the rollout (nothing installed)", md)
+
     def test_failed(self):
         self.put(rec("br-dc01", "patch_ring_2_branch", status="failed", error="gate: replication"))
         self.assertIn("**FAILED**: the rollout stopped at br-dc01", report.render(self.dir))

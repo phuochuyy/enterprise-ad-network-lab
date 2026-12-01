@@ -10,5 +10,5 @@
           'error': patch_error, 'dry_run': patch_dry_run | bool, 'run_id': patch_run_id,
           'dc': patch_is_dc | default(false), 'snapshot': patch_snapshot | default(''),
           'before': patch_before | default({}), 'after': patch_after | default({}),
-          'installed': patch_installed | default([]),
+          'installed': patch_installed | default([]), 'started': patch_t0 | default(0) | int,
           'duration_s': (lookup('ansible.builtin.pipe', 'date +%s') | int) - (patch_t0 | default(0) | int)} | to_nice_json }}
