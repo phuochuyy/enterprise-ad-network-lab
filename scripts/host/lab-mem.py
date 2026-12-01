@@ -120,6 +120,10 @@ def summarize(samples: list[dict]) -> dict:
     first, last = samples[0], samples[-1]
     swap_total = max(s["swap_total_mb"] for s in samples)
     peak_swap = max(s["swap_used_mb"] for s in samples)
+    # The guardrail limits swap on DISK. Samples from before zram existed have no disk fields: all
+    # their swap was on disk.
+    disk_total = max(s.get("disk_swap_total_mb", s["swap_total_mb"]) for s in samples)
+    peak_disk = max(s.get("disk_swap_used_mb", s["swap_used_mb"]) for s in samples)
     secs = max(last["ts"] - first["ts"], 1)
     vms: dict[str, dict] = {}
     for s in samples:
@@ -134,6 +138,8 @@ def summarize(samples: list[dict]) -> dict:
         "min_mem_avail_mb": min(s["mem_avail_mb"] for s in samples),
         "swap_total_mb": swap_total, "peak_swap_mb": peak_swap,
         "peak_swap_pct": round(100 * peak_swap / swap_total, 1) if swap_total else 0.0,
+        "disk_swap_total_mb": disk_total, "peak_disk_swap_mb": peak_disk,
+        "peak_disk_swap_pct": round(100 * peak_disk / disk_total, 1) if disk_total else 0.0,
         "peak_zram_mem_mb": max(s.get("zram_mem_mb", 0) for s in samples),
         "peak_ksm_saved_mb": max(s["ksm_saved_mb"] for s in samples),
         "max_psi_some10": max(s["psi_some10"] for s in samples),
@@ -145,7 +151,7 @@ def summarize(samples: list[dict]) -> dict:
     }
     out["peak_overcommit"] = round(out["peak_alloc_mb"] / out["mem_total_mb"], 2)
     out["balloon_reclaimed_mb"] = sum(v["maxmem_mb"] - v["min_balloon_mb"] for v in vms.values())
-    out["ok_swap"] = out["peak_swap_pct"] <= 100 * SWAP_FRACTION
+    out["ok_swap"] = out["peak_disk_swap_pct"] <= 100 * SWAP_FRACTION
     out["ok_psi"] = out["max_psi_full10"] < PSI_FULL_LIMIT
     out["ok"] = out["ok_swap"] and out["ok_psi"]
     return out
@@ -174,6 +180,13 @@ def api(path: str) -> object:
 
 def host_budget() -> dict:
     return budget(parse_meminfo(_read("/proc/meminfo")), parse_swaps(_read("/proc/swaps")))
+
+
+def disk_swap(swaps: list[dict]) -> dict:
+    """Swap on disk only: the slow kind the guardrail limits (zram is compressed RAM)."""
+    disk = [x for x in swaps if not x["zram"]]
+    return {"disk_swap_total_mb": sum(x["size_kb"] for x in disk) // 1024,
+            "disk_swap_used_mb": sum(x["used_kb"] for x in disk) // 1024}
 
 
 def zram_mem_mb() -> int:
@@ -206,6 +219,7 @@ def sample() -> dict:
         "mem_total_mb": mi["MemTotal"] // 1024, "mem_avail_mb": mi["MemAvailable"] // 1024,
         "swap_total_mb": mi["SwapTotal"] // 1024,
         "swap_used_mb": (mi["SwapTotal"] - mi["SwapFree"]) // 1024,
+        **disk_swap(parse_swaps(_read("/proc/swaps"))),
         "zram_mem_mb": zram_mem_mb(),
         "ksm_saved_mb": int(_read("/sys/kernel/mm/ksm/pages_sharing")) * PAGE_KB // 1024,
         "psi_some10": psi["some"]["avg10"], "psi_full10": psi["full"]["avg10"],
@@ -268,15 +282,17 @@ def render(s: dict, title: str) -> str:
     mark = lambda ok: "PASS" if ok else "FAIL"  # noqa: E731
     lines = [
         f"# {title}", "",
-        f"{s['samples']} samples over {s['duration_s'] // 60} min. Guardrail: swap <= "
+        f"{s['samples']} samples over {s['duration_s'] // 60} min. Guardrail: disk swap <= "
         f"{int(100 * SWAP_FRACTION)}% and PSI full avg10 < {PSI_FULL_LIMIT}% "
         "(docs/host/memory.md).", "",
         "| Metric | Value | Check |", "| --- | --- | --- |",
         f"| Host RAM | {s['mem_total_mb']} MB | |",
         f"| Peak guest RAM allocated | {s['peak_alloc_mb']} MB ({s['peak_overcommit']}x RAM) | |",
         f"| Lowest MemAvailable | {s['min_mem_avail_mb']} MB | |",
-        f"| Peak swap used | {s['peak_swap_mb']} / {s['swap_total_mb']} MB "
-        f"({s['peak_swap_pct']}%) | {mark(s['ok_swap'])} |",
+        f"| Peak swap on disk | {s['peak_disk_swap_mb']} / {s['disk_swap_total_mb']} MB "
+        f"({s['peak_disk_swap_pct']}%) | {mark(s['ok_swap'])} |",
+        f"| Peak swap, all devices (disk + zram) | {s['peak_swap_mb']} / {s['swap_total_mb']} MB "
+        f"({s['peak_swap_pct']}%) | |",
         f"| Swapped in / out during the run | {s['swapin_mb']} / {s['swapout_mb']} MB | |",
         f"| Max PSI memory some / full (avg10) | {s['max_psi_some10']}% / "
         f"{s['max_psi_full10']}% | {mark(s['ok_psi'])} |",

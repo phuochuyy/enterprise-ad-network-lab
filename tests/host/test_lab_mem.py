@@ -94,6 +94,20 @@ class Summary(unittest.TestCase):
         self.assertFalse(s["ok_swap"])
         self.assertFalse(s["ok"])
 
+    def test_guardrail_counts_disk_swap_only(self):
+        # 6 GB of swap in use of 12 GB total, but 3.5 GB of it in zram: disk 2.5/8 GB passes
+        z = vm_sample(0, 6000, self.VMS1)
+        z.update(swap_total_mb=12287, disk_swap_total_mb=8191, disk_swap_used_mb=2500)
+        s = lm.summarize([z])
+        self.assertTrue(s["ok_swap"])
+        self.assertEqual(s["peak_disk_swap_mb"], 2500)
+        z.update(disk_swap_used_mb=4200)  # 51% of the disk swap
+        self.assertFalse(lm.summarize([z])["ok_swap"])
+
+    def test_disk_swap_parsing(self):
+        self.assertEqual(lm.disk_swap(lm.parse_swaps(SWAPS)),
+                         {"disk_swap_total_mb": 8191, "disk_swap_used_mb": 3783})
+
     def test_psi_guardrail(self):
         self.assertFalse(lm.summarize([vm_sample(0, 0, self.VMS1, psi_full=12.0)])["ok"])
 
