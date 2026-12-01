@@ -10,10 +10,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 - AD hardening and compliance (#33, ADR-0007, `docs/hardening/`):
   - `playbooks/hardening.yml`, idempotent:
     - AD Recycle Bin;
-    - named Tier 0 admins in OU=Admin (Domain Admins, Protected Users and `PSO-Tier0-Admins` through `G-Tier0-Admins`), denied every logon type on member servers and workstations;
+    - named Tier 0 admins in OU=Admin (Domain Admins, Protected Users and `PSO-Tier0-Admins` through `G-Tier0-Admins`), denied every logon type on member servers and workstations by the deny rights of those tiers' CIS GPOs;
     - Windows LAPS for the members' local Administrator (read by `DL-LAPS-Read`) and the DCs' DSRM password (Domain Admins only), encrypted in AD;
     - advanced audit policy;
-    - CIS baseline GPOs generated from the CIS finding list minus the exception register.
+    - CIS baseline GPOs: registry settings generated from the CIS finding list minus the exception register, plus user rights and account settings (one owner GPO per right; the DC GPO is linked ahead of the Default Domain Controllers Policy).
   - `scripts/hardening-test.sh` proves each control on the live lab.
   - `playbooks/compliance.yml`: CIS-aligned scan with HardeningKitty (MIT, pinned, SHA-256 verified). The report shows the pass and compliant % per host; every accepted deviation is justified in `docs/hardening/cis-exceptions.yml`.
 - Admin workstation `playbooks/admin-tools.yml`: RSAT and the Hyper-V tools on br-cl01, run as SYSTEM because DISM fails in a WinRM logon. Walkthrough: `docs/demo/ad-and-network.md`.

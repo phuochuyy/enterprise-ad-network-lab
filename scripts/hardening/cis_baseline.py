@@ -4,11 +4,14 @@
 The same list the compliance scan audits against is the source of the remediation, minus the
 accepted exceptions of the register (docs/hardening/cis-exceptions.yml). Rules:
 
-- only Method=Registry findings (user rights, audit and account policies are set elsewhere);
+- only Method=Registry and RegistryList findings (user rights, audit and account policies are set
+  elsewhere); a RegistryList item (one entry of a list policy such as the denied device classes)
+  becomes value "1", "2", ... of its key, in list order, holding "{item}";
 - operators =, >=, <=, <=!0: the recommended value is set;
 - operators =|0 and notcontains are skipped: they pass while the setting is absent;
 - operator != (free text such as the logon banner) needs an override value, else skipped;
-- "(DC only)" / "(DC)" findings go to the DC profile only, "(MS only)" / "(Member)" to members only;
+- "(DC only)" / "(DC)" findings go to the DC profile only, "(MS only)" / "(Member...)" to members;
+- the register's not_applicable entries are skipped like its exceptions;
 - registry types follow HardeningKitty's own GPO mode (numbers: DWord, "Machine": MultiString,
   a few named items: String).
 
@@ -23,8 +26,9 @@ import sys
 
 APPLY_OPERATORS = {"=", ">=", "<=", "<=!0"}
 STRING_ITEMS = {"MitigationOptions_FontBocking", "Retention", "AllocateDASD", "ScRemoveOption", "AutoAdminLogon"}
-DC_ONLY = re.compile(r"\((DC only|DC)\)", re.I)
-MS_ONLY = re.compile(r"\((MS only|Member)\)", re.I)
+# Role markers of the CIS server list: "(DC)", "(DC only)" / "(Member)", "(MS only)", "(Member, Hyper-V)".
+DC_ONLY = re.compile(r"\((DC|DC only)\)", re.I)
+MS_ONLY = re.compile(r"\((Member|MS only|Member, Hyper-V)\)", re.I)
 
 
 def in_profile(name: str, profile: str) -> bool:
@@ -56,9 +60,14 @@ def reg_value(item: str, value: str) -> tuple:
 
 def baseline(rows: list, exceptions: list, profile: str, overrides: dict) -> list:
     skip = excepted_ids(exceptions, profile)
-    out, seen = [], set()
+    out, seen, list_index = [], set(), {}
     for r in rows:
-        if r.get("Method") != "Registry" or r["ID"] in skip or not in_profile(r["Name"], profile):
+        if r.get("Method") not in ("Registry", "RegistryList") or r["ID"] in skip or not in_profile(r["Name"], profile):
+            continue
+        if r["Method"] == "RegistryList":
+            key = re.sub(r"\\+", r"\\", r["RegistryPath"].replace(":", "", 1))
+            n = list_index[key.lower()] = list_index.get(key.lower(), 0) + 1
+            out.append({"id": r["ID"], "key": key, "name": str(n), "type": "String", "value": "{" + r["RegistryItem"] + "}"})
             continue
         value = overrides.get(r["ID"])
         if value is None:
@@ -93,7 +102,8 @@ def main(argv: list) -> int:
     with open(argv[0], newline="", encoding="utf-8-sig") as fh:
         rows = list(csv.DictReader(fh))
     with open(argv[1]) as fh:
-        exceptions = yaml.safe_load(fh)["exceptions"]
+        register = yaml.safe_load(fh)
+    exceptions = register["exceptions"] + register.get("not_applicable", [])
     overrides = {}
     if len(argv) == 4:
         with open(argv[3]) as fh:

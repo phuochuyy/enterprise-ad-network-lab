@@ -52,6 +52,12 @@ class BaselineTest(unittest.TestCase):
         out = cb.baseline([row("1", path="HKLM:\\\\SOFTWARE\\X")], [], "client", {})
         self.assertEqual(out[0]["key"], "HKLM\\SOFTWARE\\X")
 
+    def test_registry_list(self):
+        rows = [row("1", item="aaa", method="RegistryList", path="HKLM:\\K"), row("2", item="bbb", method="RegistryList", path="HKLM:\\K"),
+                row("3", item="Flag", path="HKLM:\\K")]
+        out = cb.baseline(rows, [], "client", {})
+        self.assertEqual([(v["name"], v["value"]) for v in out], [("1", "{aaa}"), ("2", "{bbb}"), ("Flag", 1)])
+
     def test_removed(self):
         rows = [row("1", item="A"), row("2", item="B")]
         self.assertEqual([v["id"] for v in cb.removed(rows, [{"ids": ["2"]}], "member", {})], ["2"])

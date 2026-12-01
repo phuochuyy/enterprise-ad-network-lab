@@ -7,8 +7,9 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "..", "scripts"
 import compliance_report as cr  # noqa: E402
 
 
-def row(id_, result="Failed", sev="Medium"):
-    return {"ID": id_, "TestResult": result, "SeverityFinding": sev, "Name": f"setting {id_}", "Result": "x", "Recommended": "y"}
+def row(id_, result="Failed", sev="Medium", name=None):
+    return {"ID": id_, "TestResult": result, "SeverityFinding": sev, "Name": name or f"setting {id_}", "Result": "x",
+            "Recommended": "y"}
 
 
 class ScopeTest(unittest.TestCase):
@@ -56,6 +57,17 @@ class ClassifyTest(unittest.TestCase):
         _, accepted, _, used = cr.classify([row("2.2", "Passed")], self.EXC, "dc")
         self.assertEqual(accepted, [])
         self.assertEqual(used, set())
+
+    def test_not_applicable(self):
+        rows = [row("6.1", name="Access from the network (DC)"), row("6.2", name="Access from the network (Member)"),
+                row("6.3", name="Log on as a service (Hyper-V)"), row("6.4")]
+        na = [{"ids": ["6.3"], "scope": "client", "reason": "no Hyper-V"}]
+        _, _, open_, _ = cr.classify(rows, [], "member", na)
+        self.assertEqual(sorted(r["ID"] for r in open_), ["6.2", "6.3", "6.4"])
+        _, _, open_, _ = cr.classify(rows, [], "dc", na)
+        self.assertEqual(sorted(r["ID"] for r in open_), ["6.1", "6.3", "6.4"])
+        _, _, open_, _ = cr.classify(rows, [], "client", na)
+        self.assertEqual([r["ID"] for r in open_], ["6.4"])  # server role markers never apply to the client
 
 
 if __name__ == "__main__":

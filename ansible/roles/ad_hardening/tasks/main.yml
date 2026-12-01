@@ -9,9 +9,6 @@
 - name: Windows LAPS - schema, permissions and policy
   ansible.builtin.import_tasks: laps.yml
 
-- name: Tier 0 logon restrictions on lower tiers
-  ansible.builtin.import_tasks: logon_restrictions.yml
-
 - name: Advanced audit policy
   ansible.builtin.import_tasks: audit.yml
 
@@ -20,4 +17,6 @@
     name: gpo_baseline
     tasks_from: converge
   vars:
-    gpo_baseline_converge_names: ["{{ gpo_tier0_restrictions.name }}", "{{ laps.gpo }}", "{{ laps.dc_gpo }}", "{{ gpo_audit.name }}"]
+    gpo_baseline_converge_names: ["{{ laps.gpo }}", "{{ laps.dc_gpo }}", "{{ gpo_audit.name }}"]
+# The Tier 0 deny rights on the lower tiers are written by role cis_baseline: one owner per user
+# right (cis_baseline_security).

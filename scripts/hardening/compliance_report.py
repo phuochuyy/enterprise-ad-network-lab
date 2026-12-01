@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Compliance report from HardeningKitty CSV results (playbooks/compliance.yml, issue #33).
 
-Every failed finding is either an accepted exception from the register (docs/hardening/
-cis-exceptions.yml, each with its justification) or an open finding. Per host:
+A finding that does not apply to the host is left out of its checks: a role marker of the CIS
+server list for the other role ("(DC)" on a member, "(Member)" on a DC), or a not_applicable entry
+of the register (a variant for a role the host does not have). Every applicable failed finding is
+either an accepted exception from the register (docs/hardening/cis-exceptions.yml, each with its
+justification) or an open finding. Per host:
 
-    pass %       = passed / checks
-    compliant %  = (passed + accepted exceptions) / checks
+    pass %       = passed / applicable checks
+    compliant %  = (passed + accepted exceptions) / applicable checks
 
-An exception that matched nothing on any host is reported too (stale register entries).
+An exception that nothing failed against on any host is marked too: either stale, or kept on
+purpose because the setting must not be written (the register says which).
 The register needs PyYAML; the rest is the standard library.
 
 Usage: compliance_report.py <results dir> <cis-exceptions.yml> <report.md>
@@ -19,6 +23,9 @@ import datetime
 import os
 import sys
 from collections import Counter
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))  # run with python -I
+from cis_baseline import in_profile  # noqa: E402
 
 SEVERITY_ORDER = {"High": 0, "Medium": 1, "Low": 2}
 
@@ -33,10 +40,17 @@ def applies(exc: dict, role: str) -> bool:
     return scope == "all" or scope == role or (scope == "servers" and role in ("dc", "member"))
 
 
-def classify(rows: list, exceptions: list, role: str) -> tuple:
-    """Split one host's rows into (passed, accepted [(row, exc)], open, used exception indexes)."""
+def not_applicable(row: dict, role: str, na: list) -> bool:
+    return not in_profile(row["Name"], role) or any(row["ID"] in e["ids"] and applies(e, role) for e in na)
+
+
+def classify(rows: list, exceptions: list, role: str, na: list = ()) -> tuple:
+    """Split one host's applicable rows into (passed, accepted [(row, exc)], open, used exception
+    indexes); the rows that do not apply to the role are dropped."""
     passed, accepted, open_, used = [], [], [], set()
     for r in rows:
+        if not_applicable(r, role, na):
+            continue
         if r["TestResult"] == "Passed":
             passed.append(r)
             continue
@@ -73,8 +87,8 @@ def main(argv: list) -> int:
 
     with open(a.exceptions) as fh:
         register = yaml.safe_load(fh)
-    exceptions = register["exceptions"]
-    for e in exceptions:
+    exceptions, na = register["exceptions"], register.get("not_applicable", [])
+    for e in exceptions + na:
         e["ids"] = [str(i) for i in e["ids"]]
     hosts = [h for h in a.hosts.split(",") if h]
     dcs, clients = set(a.dcs.split(",")), set(a.clients.split(","))
@@ -87,9 +101,10 @@ def main(argv: list) -> int:
             continue
         rows = load_rows(path)
         role = host_role(h, dcs, clients)
-        passed, accepted, open_, used = classify(rows, exceptions, role)
+        passed, accepted, open_, used = classify(rows, exceptions, role, na)
         used_all |= used
-        summary.append((h, role, (len(rows), len(passed), len(accepted), len(open_))))
+        n = len(passed) + len(accepted) + len(open_)
+        summary.append((h, role, (n, len(passed), len(accepted), len(open_), len(rows) - n)))
         details.append((h, role, accepted, open_))
 
     with open(a.report, "w") as fh:
@@ -101,21 +116,26 @@ def main(argv: list) -> int:
         fh.write(f"- Run: {datetime.datetime.now().astimezone():%Y-%m-%d %H:%M %Z}\n")
         for k, v in register.get("lists", {}).items():
             fh.write(f"- {k}: `{v}`\n")
-        fh.write("\n| Host | Role | Checks | Passed | Accepted exceptions | Open | Pass % | Compliant % |\n"
-                 "| --- | --- | --- | --- | --- | --- | --- | --- |\n")
+        fh.write("\n| Host | Role | Applicable checks | Passed | Accepted exceptions | Open | Pass % | Compliant % "
+                 "| Not applicable |\n| --- | --- | --- | --- | --- | --- | --- | --- | --- |\n")
         for h, role, s in summary:
             if s is None:
-                fh.write(f"| {h} | {role} | no result | | | | | |\n")
+                fh.write(f"| {h} | {role} | no result | - | - | - | - | - | - |\n")
                 continue
-            n, p, x, o = s
-            fh.write(f"| {h} | {role} | {n} | {p} | {x} | {o} | {100 * p / n:.0f}% | {100 * (p + x) / n:.0f}% |\n")
+            n, p, x, o, skip = s
+            fh.write(f"| {h} | {role} | {n} | {p} | {x} | {o} | {100 * p / n:.0f}% | {100 * (p + x) / n:.0f}% | {skip} |\n")
         fh.write("\nPass % counts only settings that meet the benchmark. Compliant % adds the accepted exceptions. "
-                 "Open findings are the remediation backlog.\n")
+                 "Open findings are the remediation backlog. Not applicable: findings for another role (DC or "
+                 "member) or for a feature the host does not have (register `not_applicable`).\n")
 
         fh.write("\n## Accepted exceptions\n\n| IDs | Scope | Justification |\n| --- | --- | --- |\n")
         for i, e in enumerate(exceptions):
-            stale = "" if i in used_all else " *(matched nothing in this run)*"
+            stale = "" if i in used_all else " *(nothing failed against it in this run)*"
             fh.write(f"| {', '.join(e['ids'])} | {e.get('scope', 'all')} | {cell(e['reason'])}{stale} |\n")
+        if na:
+            fh.write("\n## Not applicable\n\n| IDs | Scope | Why |\n| --- | --- | --- |\n")
+            for e in na:
+                fh.write(f"| {', '.join(e['ids'])} | {e.get('scope', 'all')} | {cell(e['reason'])} |\n")
 
         for h, role, accepted, open_ in details:
             fh.write(f"\n## {h} ({role})\n\n")
@@ -135,7 +155,7 @@ def main(argv: list) -> int:
     print(f"compliance report: {a.report}")
     for h, role, s in summary:
         print(f"  {h:10} {role:7} " + ("no result" if s is None else
-                                       f"{s[1]}/{s[0]} passed, {s[2]} accepted, {s[3]} open"))
+                                       f"{s[1]}/{s[0]} passed, {s[2]} accepted, {s[3]} open, {s[4]} n/a"))
     return 0
 
 

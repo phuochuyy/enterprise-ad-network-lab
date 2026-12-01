@@ -20,14 +20,37 @@ Needs the `ad-lab` profile (both DCs, hq-fs01, br-cl01).
 | Tier 0 admins | `t0.*` in OU=Admin; rights only through `G-Tier0-Admins` (Domain Admins) | Effective membership read back |
 | Protected Users | `G-Tier0-Admins` nested in it | NTLM logon as `t0.admin01` refused, Kerberos logon on a DC works |
 | Tier 0 password policy | `PSO-Tier0-Admins`: 16 characters, history 24, lockout 5 / 30 min | Resultant policy; a 15-character password is refused; a normal user keeps the domain policy |
-| Tier 0 logon restrictions | `CORP-C-Tier0-LogonRestrictions` on the Servers and Workstations OUs: deny interactive, RDP, network, batch, service | On hq-fs01 and br-cl01, each logon type fails with error 1385; a normal user still logs on (control); event 4625 with status `0xC000015B` is logged |
-| Windows LAPS, members | `CORP-C-LAPS`: local `Administrator`, 20 characters, 30 days, encrypted, reset 8 h after use | Password in AD and encrypted; rotation gives a new password; the new one logs on and the old one is refused; `u.it01` (DL-LAPS-Read) reads it, `u.finance01` does not |
+| Tier 0 logon restrictions | The CIS GPOs of the Servers and Workstations OUs deny `G-Tier0-Admins` interactive, RDP, network, batch and service logons | On hq-fs01 and br-cl01, each logon type fails with error 1385; a normal user still logs on (control); event 4625 with status `0xC000015B` is logged |
+| Windows LAPS, members | `CORP-C-LAPS`: the built-in Administrator (RID 500, renamed `CORP-LocalAdmin` by CIS), 20 characters, 30 days, encrypted, reset 8 h after use | Password in AD and encrypted; rotation gives a new password; the new one logs on and the old one is refused; `u.it01` (DL-LAPS-Read) reads it, `u.finance01` does not |
 | Windows LAPS, DCs | `CORP-C-LAPS-DSRM`: DSRM password, decryptable by Domain Admins only | Managed and encrypted on both DCs; the Tier 1 reader cannot read it |
-| Advanced audit policy | `CORP-C-AuditPolicy`: 30 subcategories (Microsoft baseline), subcategory settings forced, 192 MB Security log | `auditpol` on every host matches; user creation and deletion (4720, 4726) are in the DC's log |
+| Advanced audit policy | `CORP-C-AuditPolicy`: 34 subcategories (Microsoft baseline plus four CIS asks for), subcategory settings forced, 192 MB Security log | `auditpol` on every host matches; user creation and deletion (4720, 4726) are in the DC's log |
 | DC network profile | `AlwaysExpectDomainController` (CIS DC GPO) | Every host is on DomainAuthenticated, so the Domain firewall profile is in force |
-| CIS baseline | `CORP-C-CIS-DomainControllers`, `-MemberServers`, `-Workstations`, generated from the CIS finding list minus the exceptions | compliance-report.md |
+| CIS baseline | `CORP-C-CIS-DomainControllers` (linked first, ahead of the Default Domain Controllers Policy), `-MemberServers`, `-Workstations`: registry settings generated from the CIS finding list minus the exceptions; user rights and account settings from `cis_baseline_security` | compliance-report.md |
 
 `hardening.yml` is idempotent: a second run reports `changed=0`.
+
+## Results (2026-12-02)
+
+| Host | CIS pass before | Pass after | Compliant after (with justified exceptions) | Open |
+| --- | --- | --- | --- | --- |
+| hq-dc01, br-dc01 | 36% | 97% | 100% | 0 |
+| hq-fs01 | 37% | 97% | 100% | 0 |
+| br-cl01 | 30% | 96% | 100% | 0 |
+
+"Before" is the out-of-the-box estate, scanned with the same lists. The two scans count
+differently, so compare the percentages, not the numbers of checks:
+
+- **Before**: every finding in the list, including those for the other role.
+- **After**: only the findings that apply to the host (not applicable ones listed in the
+  register).
+
+Every remaining deviation is in `cis-exceptions.yml` with its reason. The register sorts them
+into:
+
+- **Accepted risk**, such as WinRM as the management channel, or updates through the ring
+  pipeline rather than automatic install.
+- **Stricter than CIS**: the Tier 0 group in the deny rights.
+- **Scanner false positives**, checked by hand.
 
 ## Design decisions
 
@@ -49,9 +72,14 @@ Needs the `ad-lab` profile (both DCs, hq-fs01, br-cl01).
   - An ID in the register is never written to a GPO, and is removed from it if it was there.
   - Settings owned by a purpose-built GPO (LAPS, audit) stay there, so two GPOs never fight
     over a value.
-- **Only registry-based CIS findings are generated.** User rights, account policies and the
-  audit policy come from the purpose-built controls above. Whatever is still open is the
-  backlog in the report.
+- **One owner per user right.** User rights are not merged across GPOs: the GPO with the
+  highest precedence that defines a right wins whole.
+  - Each tier's CIS GPO therefore owns all of its rights, the Tier 0 deny included.
+  - The CIS DC GPO is linked first on the Domain Controllers OU. The Default Domain Controllers
+    Policy defines most rights (and LDAP signing), and at link order 4 it silently won (measured).
+- **Not applicable is not an exception.** A finding for the other role ("(DC)" on a member) or
+  for a feature the host lacks (Hyper-V, Exchange) is left out of the host's checks. It is
+  listed under `not_applicable` in the register, never counted as accepted risk.
 
 ## Scanner
 

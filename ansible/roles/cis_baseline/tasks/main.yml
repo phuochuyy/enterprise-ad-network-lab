@@ -6,14 +6,17 @@
     tasks_from: fetch
     public: true
 
-- name: Overrides for the generator (control node)
+- name: Overrides for the generator, per finding list (control node)
   delegate_to: localhost
   become: false # control node; the play may run with become on the DC
   run_once: true
   ansible.builtin.copy:
-    content: "{{ cis_baseline_overrides | to_json }}"
-    dest: "{{ cis_scan_cache }}/overrides.json"
+    content: "{{ item.value | to_json }}"
+    dest: "{{ cis_scan_cache }}/overrides-{{ item.key }}.json"
     mode: "0644"
+  loop: "{{ cis_baseline_overrides | dict2items }}"
+  loop_control:
+    label: "{{ item.key }}"
 
 - name: Compute each GPO's values (control node)
   delegate_to: localhost
@@ -27,7 +30,7 @@
       - "{{ cis_scan_cache }}/HardeningKitty-{{ cis_scan_version }}/lists/{{ cis_scan_lists[item.list] }}"
       - "{{ playbook_dir }}/../../docs/hardening/cis-exceptions.yml"
       - "{{ item.profile }}"
-      - "{{ cis_scan_cache }}/overrides.json"
+      - "{{ cis_scan_cache }}/overrides-{{ item.list }}.json"
   loop: "{{ cis_baseline_gpos }}"
   loop_control:
     label: "{{ item.name }}"
@@ -42,14 +45,35 @@
       SetJson: "{{ (values.set | rejectattr('key', 'match', cis_baseline_elsewhere_re) | list
                    + cis_baseline_extra[item.item.profile] | default([])) | to_json }}"
       RemoveJson: "{{ values.remove | to_json }}"
+      SecurityJson: "{{ cis_baseline_security[item.item.profile] | to_json }}"
+      PrincipalsJson: "{{ cis_baseline_principals | to_json }}"
+      Tier0: "{{ ad_tier0.group }}"
+      First: "{{ item.item.name in cis_baseline_first }}"
     script: "{{ cis_baseline_params }}\n{{ lookup('ansible.builtin.file', role_path ~ '/../ad_hardening/files/GpoTools.ps1') }}\n{{ cis_baseline_script }}"
   vars:
     values: "{{ item.stdout | from_json }}"
     cis_baseline_elsewhere_re: "(?i)^({{ cis_baseline_managed_elsewhere | map('regex_escape') | join('|') }})$"
-    cis_baseline_params: 'param([string]$Name, [string]$LinksJson, [string]$SetJson, [string]$RemoveJson)'
+    cis_baseline_params: >-
+      param([string]$Name, [string]$LinksJson, [string]$SetJson, [string]$RemoveJson, [string]$SecurityJson,
+      [string]$PrincipalsJson, [string]$Tier0, [string]$First)
     cis_baseline_script: |
       $ErrorActionPreference = 'Stop'
       $gpo = Get-LabGpo -Name $Name -Status UserSettingsDisabled
+      # Security template: account settings and user rights (principals as SIDs).
+      $sec = $SecurityJson | ConvertFrom-Json
+      $sids = @{ Tier0 = (Get-ADGroup -Identity $Tier0).SID.Value }
+      ($PrincipalsJson | ConvertFrom-Json).PSObject.Properties | ForEach-Object { $sids[$_.Name] = $_.Value }
+      $rights = @{}
+      foreach ($r in $sec.rights.PSObject.Properties) {
+          $rights[$r.Name] = (@($r.Value) | ForEach-Object {
+              if (-not $sids.ContainsKey($_)) { throw "unknown principal '$_' in $($r.Name)" }; "*$($sids[$_])"
+          }) -join ','
+      }
+      $access = @{}
+      foreach ($a in $sec.system_access.PSObject.Properties) { $access[$a.Name] = [string]$a.Value }
+      $inf = New-LabSecurityTemplate -PrivilegeRights $rights -SystemAccess $access -RegistryValues @($sec.registry_values | Where-Object { $_ })
+      Set-LabGpoMachineFile -Gpo $gpo -RelPath 'Microsoft\Windows NT\SecEdit\GptTmpl.inf' -Content $inf -Encoding Unicode @LabCseSecurity
+      # Registry-based settings.
       foreach ($v in ($SetJson | ConvertFrom-Json | ForEach-Object { $_ })) {
           Set-LabGpoRegistryValue -Gpo $gpo -Key $v.key -ValueName $v.name -Type $v.type -Value $v.value
       }
@@ -59,9 +83,9 @@
               $script:LabChanged = $true
           }
       }
-      Set-LabGpoLink -Gpo $gpo -Targets ($LinksJson | ConvertFrom-Json | ForEach-Object { $_ })
+      Set-LabGpoLink -Gpo $gpo -Targets ($LinksJson | ConvertFrom-Json | ForEach-Object { $_ }) -First:($First -eq 'True')
       $Ansible.Changed = $script:LabChanged
-      @{ set = @($SetJson | ConvertFrom-Json).Count; removed_checked = @($RemoveJson | ConvertFrom-Json).Count }
+      @{ set = @($SetJson | ConvertFrom-Json).Count; removed_checked = @($RemoveJson | ConvertFrom-Json).Count; rights = $rights.Count }
   loop: "{{ cis_baseline_values.results }}"
   loop_control:
     label: "{{ item.item.name }}"
@@ -72,3 +96,36 @@
     tasks_from: converge
   vars:
     gpo_baseline_converge_names: "{{ cis_baseline_gpos | map(attribute='name') | list }}"
+
+# Deleting a GPO removes its SYSVOL folder at once (DFSR) but its links on the OUs only reach the
+# other site's DC with the next inter-site AD replication (15 min). Meanwhile a client there reads
+# a link to a folder that is gone and its whole policy refresh fails (measured on br-cl01). So the
+# removal replicates now and waits until no DC still links the deleted GPO.
+- name: Retired GPOs are gone (their settings now live in the CIS GPOs), on every DC
+  ansible.windows.win_powershell:
+    parameters:
+      NamesJson: "{{ cis_baseline_retired | to_json }}"
+      DcsJson: "{{ groups['domain_controllers'] | map('regex_replace', '$', '.' ~ ad_domain) | list | to_json }}"
+    script: |
+      param([string]$NamesJson, [string]$DcsJson)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $gone = @()
+      foreach ($n in ($NamesJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          $g = Get-GPO -Name $n -ErrorAction SilentlyContinue
+          if ($g) { $gone += $g.Id.ToString(); Remove-GPO -Guid $g.Id; $Ansible.Changed = $true }
+      }
+      if ($gone) {
+          repadmin /syncall /AdeP | Out-Null
+          $deadline = (Get-Date).AddMinutes(15)
+          do {
+              $left = foreach ($dc in ($DcsJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+                  foreach ($id in $gone) {
+                      if (Get-ADObject -Server $dc -LDAPFilter "(gPLink=*$id*)") { "$dc links $id" }
+                  }
+              }
+              if (-not $left) { break }
+              if ((Get-Date) -gt $deadline) { throw "still linked: $($left -join '; ')" }
+              Start-Sleep -Seconds 15
+          } while ($true)
+      }

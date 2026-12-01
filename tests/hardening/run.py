@@ -159,14 +159,15 @@ def main(hosts_file: str, vars_file: str, report_file: str) -> int:
         for (lt, name), code in zip(LOGON_TYPES.items(), codes):
             record(code == 1385, "tier 0", f"{t0_user} {name} logon refused on {m.name}",
                    f"error {code}" + (" (logon type not granted)" if code == 1385 else ""))
-        ctl = m.ps(LOGON_PS + f"Test-Logon '{t['control_user']}' '{dom}' '{user_pw}' 2")
-        record(ctl == "0", "tier 0", f"control: {t['control_user']} interactive logon works on {m.name}", f"LogonUser = {ctl}")
+        lt = next(mm["control_logon"] for mm in t["members"] if mm["name"] == m.name)
+        ctl = m.ps(LOGON_PS + f"Test-Logon '{t['control_user']}' '{dom}' '{user_pw}' {lt}")
+        record(ctl == "0", "tier 0", f"control: {t['control_user']} {LOGON_TYPES[lt]} logon works on {m.name}", f"LogonUser = {ctl}")
         rights = m.ps("$f = \"$env:TEMP\\hardening-test-rights.inf\"; secedit /export /areas USER_RIGHTS /cfg $f | Out-Null; "
                       "$sid = (New-Object Security.Principal.NTAccount('" + dom + "', '" + t0["group"] + "'))"
                       ".Translate([Security.Principal.SecurityIdentifier]).Value; "
                       "$r = @(Get-Content $f | Where-Object { $_ -match '^SeDeny' -and $_ -match $sid } | "
                       "ForEach-Object { ($_ -split ' = ')[0] }); Remove-Item $f; $r -join ','")
-        want = set(v["gpo_tier0_restrictions"]["rights"])
+        want = set(t0["deny_rights"])
         record(want <= set(rights.split(",")), "tier 0", f"all {len(want)} deny rights in effect on {m.name} (incl. RDP)",
                rights)
         ev = m.ps(f"@(Get-WinEvent -FilterHashtable @{{LogName='Security'; Id=4625; StartTime=[datetime]'{since}'}} "
@@ -187,8 +188,10 @@ def main(hosts_file: str, vars_file: str, report_file: str) -> int:
         if not cur:
             record(False, "laps", f"{m.name}: password in AD", "none - LAPS policy not processed")
             continue
-        record(cur["Source"] == "EncryptedPassword" and cur["Account"] == "Administrator", "laps",
-               f"{m.name}: local Administrator password in AD, encrypted", f"{cur['Source']}, account {cur['Account']}")
+        rid500 = m.ps("(Get-LocalUser | Where-Object { $_.SID.Value -like '*-500' }).Name")
+        record(cur["Source"] == "EncryptedPassword" and cur["Account"] == rid500, "laps",
+               f"{m.name}: built-in Administrator (RID 500) password in AD, encrypted",
+               f"{cur['Source']}, account {cur['Account']} (RID 500: {rid500})")
         record(cur["AuthorizedDecryptor"] == reader, "laps", f"{m.name}: only {reader} may decrypt",
                f"AuthorizedDecryptor {cur['AuthorizedDecryptor']}")
         old_pw = cur["Pw"]
@@ -198,10 +201,13 @@ def main(hosts_file: str, vars_file: str, report_file: str) -> int:
                                f"ConvertTo-Json -Compress"))
         record(new["Pw"] != old_pw and new["Upd"] > cur["Upd"], "laps", f"{m.name}: rotation writes a new password",
                f"updated {cur['Upd'][:19]} -> {new['Upd'][:19]}")
-        codes = json.loads(m.ps(LOGON_PS + f"@((Test-Logon 'Administrator' '.' {psq(new['Pw'])} 3), "
-                                f"(Test-Logon 'Administrator' '.' {psq(old_pw)} 3)) | ConvertTo-Json -Compress"))
-        record(codes[0] == 0, "laps", f"{m.name}: new password valid for the local Administrator", f"LogonUser = {codes[0]}")
-        record(codes[1] == 1326, "laps", f"{m.name}: previous password no longer valid", f"LogonUser = {codes[1]}")
+        # Interactive: CIS denies local accounts the network logon on the lower tiers. The account
+        # is the one LAPS reports (RID 500, renamed by the CIS GPO).
+        acct = cur["Account"]
+        codes = json.loads(m.ps(LOGON_PS + f"@((Test-Logon '{acct}' '.' {psq(new['Pw'])} 2), "
+                                f"(Test-Logon '{acct}' '.' {psq(old_pw)} 2)) | ConvertTo-Json -Compress"))
+        record(codes[0] == 0, "laps", f"{m.name}: new password valid for {acct}", f"LogonUser interactive = {codes[0]}")
+        record(codes[1] == 1326, "laps", f"{m.name}: previous password no longer valid", f"LogonUser interactive = {codes[1]}")
         for who, should in ((t["laps_reader"], True), (t["laps_non_reader"], False)):
             got = sdc.ps(f"$c = New-Object PSCredential('{dom}\\{who}', (ConvertTo-SecureString '{user_pw}' -AsPlainText -Force)); "
                         f"try {{ $r = Get-LapsADPassword -Identity {m.name} -AsPlainText -Credential $c -DomainController "

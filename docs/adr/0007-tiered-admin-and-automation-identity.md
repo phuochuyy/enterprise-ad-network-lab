@@ -29,10 +29,16 @@ Two constraints shape the fix:
    (`t0.*`) live in OU=Admin and get their rights from one group, `G-Tier0-Admins`, which is
    nested in Domain Admins and in Protected Users and is the subject of `PSO-Tier0-Admins`
    (16 characters, lockout after 5).
-2. **Tier 0 never logs on to a lower tier.** `CORP-C-Tier0-LogonRestrictions`, linked to the
-   Servers and Workstations OUs, denies `G-Tier0-Admins` every logon type: interactive, RDP,
-   network, batch and service. A deny right wins over any allow, so a Tier 0 credential never
-   reaches the memory of a member server or client.
+2. **Tier 0 never logs on to a lower tier.** On member servers and workstations,
+   `G-Tier0-Admins` is denied every logon type: interactive, RDP, network, batch and service.
+   A deny right wins over any allow, so a Tier 0 credential never reaches the memory of a
+   member server or client.
+   - The deny rights live in the CIS GPO of each tier (`CORP-C-CIS-MemberServers`,
+     `-Workstations`), next to the CIS principals (Guests, local accounts).
+   - A user right is never merged across GPOs: the GPO with the highest precedence that defines
+     it wins whole. So each right has exactly one owner per tier.
+   - The first version used a separate GPO, `CORP-C-Tier0-LogonRestrictions`. Retired: it would
+     have fought the CIS GPOs over the same rights.
 3. **Windows LAPS owns every local secret**, encrypted in AD:
    - members and clients: the local `Administrator`, readable and decryptable by `DL-LAPS-Read`
      (`G-IT-Admins` and Domain Admins);

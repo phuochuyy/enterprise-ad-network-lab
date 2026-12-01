@@ -9,9 +9,17 @@
   hosts: hq-dc01 # = ad_forest_root_dc
   gather_facts: false
   become: true # see group_vars/domain_controllers.yml (double hop)
-  roles:
-    - ad_hardening
-    - cis_baseline
+  tasks:
+    - name: Domain password and lockout policy (CIS 1.1.x)
+      ansible.builtin.include_role:
+        name: gpo_baseline
+        tasks_from: password_policy
+    - name: AD hardening controls
+      ansible.builtin.include_role:
+        name: ad_hardening
+    - name: CIS baseline GPOs
+      ansible.builtin.include_role:
+        name: cis_baseline
 
 - name: Every Windows host applies the computer policy now
   hosts: windows

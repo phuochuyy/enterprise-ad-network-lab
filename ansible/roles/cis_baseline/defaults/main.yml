@@ -15,11 +15,15 @@ cis_baseline_gpos:
     list: client
     links: ["OU=Workstations,OU=HQ,OU=CORP", "OU=Workstations,OU=Branch,OU=CORP"]
 
-# Values the finding list leaves to the organisation (operator "!="): the logon banner.
+# Values the finding list leaves to the organisation (operator "!="): the logon banner. Keyed by
+# finding list - the IDs differ between them (2.3.7.4 is the banner text on the servers, the
+# machine inactivity limit on the client). The client gets no banner (cis-exceptions.yml).
 cis_baseline_overrides:
-  "2.3.7.4": >-
-    This system belongs to the CORP lab. Authorised use only; activity is logged and audited.
-  "2.3.7.5": CORP - authorised use only
+  server:
+    "2.3.7.4": >-
+      This system belongs to the CORP lab. Authorised use only; activity is logged and audited.
+    "2.3.7.5": CORP - authorised use only
+  client: {}
 
 # Settings owned by a purpose-built GPO of role ad_hardening (same or stricter values): the CIS
 # GPOs leave them alone, so two GPOs never fight over one value.
@@ -33,3 +37,102 @@ cis_baseline_managed_elsewhere:
 cis_baseline_extra:
   dc:
     - { key: 'HKLM\SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters', name: AlwaysExpectDomainController, type: DWord, value: 1 }
+  # CIS 5.32.x with operator "=|0" (absent or disabled): the generator skips those, but this
+  # service exists on the client (measured), so it is disabled here.
+  client:
+    - { key: 'HKLM\SYSTEM\CurrentControlSet\Services\WMPNetworkSvc', name: Start, type: DWord, value: 4 }
+
+# Security template of each CIS GPO: User Rights Assignment and the account settings that are not
+# registry values. A user right is never merged across GPOs - the GPO with the highest precedence
+# that defines it wins whole - so each right has ONE owner per tier: these GPOs. The deny rights
+# of the lower tiers therefore carry the Tier 0 group too ("Tier0" below; ADR-0007), and the CIS
+# DC GPO is linked first on the Domain Controllers OU, ahead of the Default Domain Controllers
+# Policy that defines most rights. Values: CIS WS2022 v4.0.0 / Windows 11 24H2, Level 1.
+cis_baseline_principals: # well-known SIDs, so the template needs no name lookup
+  Administrators: S-1-5-32-544
+  Users: S-1-5-32-545
+  Guests: S-1-5-32-546
+  Remote Desktop Users: S-1-5-32-555
+  Authenticated Users: S-1-5-11
+  Enterprise Domain Controllers: S-1-5-9
+  Service: S-1-5-6
+  Local Service: S-1-5-19
+  Network Service: S-1-5-20
+  Local account: S-1-5-113
+  Local account and member of Administrators group: S-1-5-114
+  Virtual Machines: S-1-5-83-0 # NT VIRTUAL MACHINE\Virtual Machines (Hyper-V hosts)
+
+cis_baseline_security:
+  dc:
+    # Guest rename and forced logoff are domain account settings: the Default Domain Policy
+    # carries them (ad_domain_account_settings, gpo_baseline/tasks/password_policy.yml).
+    system_access: { EnableGuestAccount: 0 }
+    # The Default Domain Controllers Policy sets these four through ITS security template, and the
+    # Security CSE runs after the Registry CSE: a Registry.pol value lost to it even with this GPO
+    # linked first (LDAP signing stayed 1, measured). Here they compete in the same CSE, and win.
+    registry_values:
+      - MACHINE\System\CurrentControlSet\Services\NTDS\Parameters\LDAPServerIntegrity=4,2
+      - MACHINE\System\CurrentControlSet\Services\Netlogon\Parameters\RequireSignOrSeal=4,1
+      - MACHINE\System\CurrentControlSet\Services\LanManServer\Parameters\RequireSecuritySignature=4,1
+      - MACHINE\System\CurrentControlSet\Services\LanManServer\Parameters\EnableSecuritySignature=4,1
+    rights:
+      SeNetworkLogonRight: [Administrators, Authenticated Users, Enterprise Domain Controllers]
+      SeMachineAccountPrivilege: [Administrators]
+      SeInteractiveLogonRight: [Administrators, Enterprise Domain Controllers]
+      SeBatchLogonRight: [Administrators]
+      SeBackupPrivilege: [Administrators]
+      SeRestorePrivilege: [Administrators]
+      SeSystemtimePrivilege: [Administrators, Local Service]
+      SeTimeZonePrivilege: [Administrators, Local Service]
+      SeRemoteShutdownPrivilege: [Administrators]
+      SeShutdownPrivilege: [Administrators]
+      SeLoadDriverPrivilege: [Administrators]
+      SeDenyNetworkLogonRight: [Guests]
+      SeDenyBatchLogonRight: [Guests]
+      SeDenyServiceLogonRight: [Guests]
+      SeDenyInteractiveLogonRight: [Guests]
+      SeDenyRemoteInteractiveLogonRight: [Guests]
+  member:
+    system_access: &lower_tier_access
+      EnableGuestAccount: 0
+      NewGuestName: '"CORP-Guest"'
+      NewAdministratorName: '"CORP-LocalAdmin"' # RID 500, LAPS-managed: LAPS follows the SID
+      AllowAdministratorLockout: 1
+      ForceLogoffWhenHourExpire: 1
+    rights:
+      SeNetworkLogonRight: [Administrators, Authenticated Users]
+      SeInteractiveLogonRight: [Administrators]
+      SeBackupPrivilege: [Administrators]
+      SeRestorePrivilege: [Administrators]
+      SeShutdownPrivilege: [Administrators]
+      # "Local account and member of Administrators group", not "Local account": the cluster
+      # service of the Hyper-V nodes (same OU) authenticates node to node with the local CLIUSR.
+      SeDenyNetworkLogonRight: [Guests, Local account and member of Administrators group, Tier0]
+      SeDenyBatchLogonRight: [Guests, Tier0]
+      SeDenyServiceLogonRight: [Guests, Tier0]
+      SeDenyInteractiveLogonRight: [Guests, Tier0]
+      SeDenyRemoteInteractiveLogonRight: [Guests, Local account, Tier0]
+  client:
+    system_access: *lower_tier_access
+    rights:
+      SeNetworkLogonRight: [Administrators, Remote Desktop Users]
+      SeInteractiveLogonRight: [Administrators, Users]
+      SeBatchLogonRight: [Administrators]
+      SeBackupPrivilege: [Administrators]
+      SeRestorePrivilege: [Administrators]
+      SeShutdownPrivilege: [Administrators, Users]
+      # br-cl01 is a Hyper-V host (vmms, installed with the admin tools, #46): CIS's Hyper-V variant.
+      SeCreateSymbolicLinkPrivilege: [Administrators, Virtual Machines]
+      SeAuditPrivilege: [Local Service, Network Service]
+      SeImpersonatePrivilege: [Administrators, Local Service, Network Service, Service]
+      SeDenyNetworkLogonRight: [Guests, Local account, Tier0]
+      SeDenyBatchLogonRight: [Guests, Tier0]
+      SeDenyServiceLogonRight: [Guests, Tier0]
+      SeDenyInteractiveLogonRight: [Guests, Tier0]
+      SeDenyRemoteInteractiveLogonRight: [Guests, Local account, Tier0]
+
+# Link order 1 where a built-in GPO defines the same settings.
+cis_baseline_first: [CORP-C-CIS-DomainControllers]
+
+# GPOs this role replaced: removed once the replacement is in place.
+cis_baseline_retired: [CORP-C-Tier0-LogonRestrictions] # deny rights now in the CIS GPOs

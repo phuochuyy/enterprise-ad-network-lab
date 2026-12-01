@@ -15,10 +15,17 @@ function Get-LabGpo([string]$Name, [string]$Status) {
     $gpo
 }
 
-function Set-LabGpoLink($Gpo, [string[]]$Targets) {
+# -First: link order 1 on every target, ahead of a built-in GPO defining the same settings.
+function Set-LabGpoLink($Gpo, [string[]]$Targets, [switch]$First) {
     foreach ($t in $Targets) {
-        if (-not ((Get-GPInheritance -Target $t).GpoLinks | Where-Object GpoId -eq $Gpo.Id)) {
+        $link = (Get-GPInheritance -Target $t).GpoLinks | Where-Object GpoId -eq $Gpo.Id
+        if (-not $link) {
             New-GPLink -Guid $Gpo.Id -Target $t | Out-Null
+            $script:LabChanged = $true
+            $link = (Get-GPInheritance -Target $t).GpoLinks | Where-Object GpoId -eq $Gpo.Id
+        }
+        if ($First -and $link.Order -ne 1) {
+            Set-GPLink -Guid $Gpo.Id -Target $t -Order 1 | Out-Null
             $script:LabChanged = $true
         }
     }
@@ -76,9 +83,14 @@ function Set-LabGpoMachineFile($Gpo, [string]$RelPath, [string]$Content, [string
     }
 }
 
-# Security template (Security Settings CSE) from privilege rights and registry values.
-function New-LabSecurityTemplate([hashtable]$PrivilegeRights, [string[]]$RegistryValues) {
+# Security template (Security Settings CSE) from account settings ([System Access], e.g.
+# NewGuestName), privilege rights and registry values. Keys are sorted: the text is deterministic.
+function New-LabSecurityTemplate([hashtable]$PrivilegeRights, [string[]]$RegistryValues, [hashtable]$SystemAccess = @{}) {
     $lines = @('[Unicode]', 'Unicode=yes', '[Version]', 'signature="$CHICAGO$"', 'Revision=1')
+    if ($SystemAccess.Count) {
+        $lines += '[System Access]'
+        $lines += $SystemAccess.Keys | Sort-Object | ForEach-Object { "$_ = $($SystemAccess[$_])" }
+    }
     if ($PrivilegeRights.Count) {
         $lines += '[Privilege Rights]'
         $lines += $PrivilegeRights.Keys | Sort-Object | ForEach-Object { "$_ = $($PrivilegeRights[$_])" }

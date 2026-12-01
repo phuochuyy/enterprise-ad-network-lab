@@ -4,27 +4,7 @@
   ansible.windows.win_feature:
     name: GPMC
 - name: Domain password and lockout policy
-  ansible.windows.win_powershell:
-    parameters:
-      PolicyJson: "{{ ad_password_policy | to_json }}"
-    script: |
-      param([string]$PolicyJson)
-      $ErrorActionPreference = 'Stop'
-      $p = $PolicyJson | ConvertFrom-Json
-      $want = @{
-          MinPasswordLength           = [int]$p.min_length
-          ComplexityEnabled           = [bool]$p.complexity
-          PasswordHistoryCount        = [int]$p.history
-          MaxPasswordAge              = [TimeSpan]::FromDays($p.max_age_days)
-          MinPasswordAge              = [TimeSpan]::FromDays($p.min_age_days)
-          LockoutThreshold            = [int]$p.lockout_threshold
-          LockoutDuration             = [TimeSpan]::FromMinutes($p.lockout_duration_minutes)
-          LockoutObservationWindow    = [TimeSpan]::FromMinutes($p.lockout_window_minutes)
-      }
-      $cur = Get-ADDefaultDomainPasswordPolicy
-      $diff = @($want.Keys | Where-Object { $cur.$_ -ne $want[$_] })
-      $Ansible.Changed = $diff.Count -gt 0
-      if ($Ansible.Changed) { Set-ADDefaultDomainPasswordPolicy -Identity $env:USERDNSDOMAIN @want }
+  ansible.builtin.include_tasks: password_policy.yml
 
 # Drive maps are Group Policy Preferences: no cmdlet writes them. The GPO gets a Drives.xml in
 # SYSVOL (item-level targeting by group SID), the Drive Maps client-side extension in
