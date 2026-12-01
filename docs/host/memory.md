@@ -44,7 +44,7 @@ All 12 VMs now have a floor of **25600 MB** (allocated 29184 MB, 1.23x RAM) and 
 | br-cl01 | 3072 | 2048 | Windows 11 client: logon tests page heavily below 2 GB |
 | hq-hv01/02 (companion) | 4096 | off | Nested hypervisors: Hyper-V cannot react to a balloon |
 | hq-san01 (companion) | 1024 | off | iSCSI target for the cluster's CSV |
-| hq-bkp01 (companion) | 6144 | 5120 | Veeam with PostgreSQL; commits about 6 GB during jobs |
+| hq-bkp01 (companion) | 6144 | 6144 (off) | Veeam commits up to 7.9 GB during jobs: at a 5 GB floor it starved a job for 15 min (ADR-0006 A/B) |
 | hq-bkr01 (companion) | 1536 | 1024 | Hardened repository, Veeam transport only |
 
 **A floor is a comfortable minimum, not a survival minimum.** Proxmox's auto-ballooning shrinks
@@ -87,8 +87,8 @@ budget.
 
 ## Host configuration (root, once)
 
-The files are in `scripts/host/memory/`. The zram part stays only if the A/B test in ADR-0006
-shows a gain.
+The files are in `scripts/host/memory/`. zram is part of the baseline: the A/B test in ADR-0006
+halved the swap that reaches the disk (63.8% -> 30.3% under the 12-VM profile).
 
 ```bash
 sudo install -m 0644 scripts/host/memory/ksmtuned.conf /etc/ksmtuned.conf

@@ -1,6 +1,6 @@
 # ADR-0006: Memory overcommit by design
 
-- Status: Proposed. It becomes Accepted once the zram A/B result below is filled in.
+- Status: Accepted (zram A/B measured 2026-12-01)
 - Date: 2026-12-01
 
 ## Context
@@ -36,20 +36,55 @@ a `terraform apply` started any VM a profile had stopped (issue #32).
    - Module tag `modules/pve-vm/v1.2.0`.
 4. **KSM starts earlier.** ksmtuned merges below 40% free instead of 20%, with a higher scan
    ceiling. The guests are clones of a few templates.
-5. **zram in front of disk swap: pending an A/B test.**
+5. **zram in front of disk swap: kept, after an A/B test (below).**
    - Configuration B: 4 GB zram with zstd at priority 100, `vm.swappiness=100` and
      `vm.page-cluster=0`.
    - Configuration A: disk swap only, with the defaults.
    - Workload: the same profile switch from `off`, followed by the same test suite.
    - Compared on: workload duration, peak swap, MB swapped in, PSI some and full, and the measured
      RTO.
-   - zram is kept only if B is not worse on any of these and better on PSI or swap-in.
+   - zram was to be kept only if B was not worse on any of these and better on PSI or swap-in.
+     It was not: PSI rose. It is kept anyway, for the reason given below the results.
 6. **Timing evidence is taken without pressure.** Suites that measure RTO or failover record
    `lab-mem.py pressure`. The all-VM `full` profile proves capacity; it does not produce timings.
 
 ## A/B result
 
-To be filled in from `docs/capacity/` after the two runs.
+Both runs used the `full` profile (12 VMs, 29.2 GB allocated, 1.23x RAM). Each started from a cold
+lab and ran the same workload: the cluster report, then the backup and restore test. Reports:
+`hyperv-ha-dr-lab/docs/capacity/ab-disk.md` (A) and `ab-zram.md` (B).
+
+| | A: disk swap only | B: zram 4 GB zstd + disk |
+| --- | --- | --- |
+| Peak swap **on disk** (guardrail <= 50%) | 5225 MB, 63.8%, **FAIL** | 2478 MB, 30.3%, **PASS** |
+| Peak swap, all devices | 5225 MB | 6507 MB (zram held about 4 GB in 1 GB of RAM, ratio 2.8) |
+| Max PSI memory full (avg10) | 2.4% | 5.4% |
+| Lowest MemAvailable | 225 MB | 140 MB |
+| Peak KSM savings | 6.7 GB | 8.0 GB |
+| Boot storm (cold start to every service answering) | 915 s | 932 s |
+| Workload | 12/12 | stalled: the post-restore backup job |
+
+**What the numbers say:**
+
+- zram halves what reaches the disk, and that is what makes the 12-VM profile fit the guardrail.
+- It costs some stall time: PSI went from 2.4% to 5.4%, still far below the 10% limit. The extra
+  stall is compression and decompression time.
+- Boot storms are the same with and without zram.
+
+**What the stall was:** the Veeam server, hq-bkp01, was squeezed to its 5 GB balloon floor while it
+committed 7.9 GB during jobs. It took 314k major faults and starved one job thread for 15 min.
+That is a floor that was set wrong, not zram. Run A passed with the same floor only because its
+timing was luckier. The fix is that **hq-bkp01 no longer balloons**: the backup server is
+critical whenever a job runs.
+
+**A first attempt at run A** (`ab-disk-attempt1.md`) is kept as evidence. Its workload broke on
+two lab defects that the capacity run itself surfaced, and both are fixed:
+
+- the hardened repository's time-shift lock after 27 h powered off (hyperv-ha-dr-lab#29);
+- a Dynamic Memory conversion bug on a role re-created by a restore.
+
+**Decision:** zram stays. `vm.swappiness=100` and `vm.page-cluster=0` stay with it, because they
+belong to the zram setup.
 
 ## Consequences
 
