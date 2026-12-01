@@ -5,16 +5,19 @@ The lab deliberately runs more guest RAM than the host has. This tool makes that
 measurable. It only READS: /proc on the host and the Proxmox API (Terraform token).
 
   budget                       print the host's guest-memory budget
-  preflight --want "IDS" [--managed "IDS"]
-                               would these VMs fit? (exit 2 = over budget; nothing is started)
+  preflight --want "IDS" [--managed "IDS"] [--extra-mb N]
+                               would these VMs (plus N MB of VMs a test will create) fit?
+                               (exit 2 = over budget; nothing is started)
   watch --out FILE [--interval S]
                                append one JSON sample per interval until SIGINT/SIGTERM
   report FILE [--title T]      markdown summary of a watch file (exit 1 = guardrail breached)
   pressure                     is the host under memory pressure right now? (JSON, for tests
                                that measure timings: an RTO measured while swapping is not valid)
 
-Budget = MemTotal - host reserve + swap_fraction x disk swap. zram and KSM are bonuses that are
-measured, not budgeted: zram swap lives in RAM, and KSM savings vary with the guest mix.
+Budget = MemTotal - host reserve + swap_fraction x disk swap + zram credit. The zram credit is
+what compression gains: zram size x (1 - 1/ZRAM_RATIO), with a conservative ratio of 2.0 where the
+A/B run measured 2.8. KSM stays a bonus, measured but not budgeted: its savings vary with the
+guest mix.
 A VM's floor is its ballooning minimum (`balloon`), or all of `memory` when ballooning is off.
 """
 from __future__ import annotations
@@ -33,6 +36,7 @@ API = "https://127.0.0.1:8006/api2/json/nodes/pve"
 TOKEN_FILE = os.path.expanduser(os.environ.get("TOKEN_FILE", "~/.config/pve/terraform-token.json"))
 HOST_RESERVE_MB = int(os.environ.get("LAB_MEM_RESERVE_MB", "2048"))  # PVE daemons, desktop, tools
 SWAP_FRACTION = float(os.environ.get("LAB_MEM_SWAP_FRACTION", "0.5"))  # most swap a run may use
+ZRAM_RATIO = float(os.environ.get("LAB_MEM_ZRAM_RATIO", "2.0"))  # conservative: 2.8 measured (ADR-0006)
 PSI_FULL_LIMIT = 10.0  # % of time all tasks stalled on memory (avg10) that fails a run
 PRESSURE_PSI_SOME = 2.0  # avg60 % above which timings are flagged as measured under pressure
 PRESSURE_SWAPIN = 100  # pages/s swapped in above which timings are flagged
@@ -76,13 +80,16 @@ def parse_vmstat(text: str, keys=("pswpin", "pswpout")) -> dict[str, int]:
 
 
 def budget(meminfo: dict[str, int], swaps: list[dict], reserve_mb: int = HOST_RESERVE_MB,
-           swap_fraction: float = SWAP_FRACTION) -> dict:
+           swap_fraction: float = SWAP_FRACTION, zram_ratio: float = ZRAM_RATIO) -> dict:
     total_mb = meminfo["MemTotal"] // 1024
     disk_swap_mb = sum(s["size_kb"] for s in swaps if not s["zram"]) // 1024
     allowed_swap_mb = int(disk_swap_mb * swap_fraction)
+    zram_mb = sum(s["size_kb"] for s in swaps if s["zram"]) // 1024
+    zram_credit_mb = int(zram_mb * (1 - 1 / zram_ratio)) if zram_ratio > 1 else 0
     return {"mem_total_mb": total_mb, "reserve_mb": reserve_mb, "disk_swap_mb": disk_swap_mb,
             "swap_fraction": swap_fraction, "allowed_swap_mb": allowed_swap_mb,
-            "budget_mb": total_mb - reserve_mb + allowed_swap_mb}
+            "zram_mb": zram_mb, "zram_credit_mb": zram_credit_mb,
+            "budget_mb": total_mb - reserve_mb + allowed_swap_mb + zram_credit_mb}
 
 
 def vm_floor_mb(cfg: dict) -> int:
@@ -94,13 +101,17 @@ def vm_floor_mb(cfg: dict) -> int:
     return balloon if 0 < balloon < memory else memory
 
 
-def plan(want: dict[int, dict], others: dict[int, dict], bud: dict) -> dict:
-    """want/others: {vmid: config}. others = running VMs the profile switch will not stop."""
+def plan(want: dict[int, dict], others: dict[int, dict], bud: dict, extra_mb: int = 0) -> dict:
+    """want/others: {vmid: config}. others = running VMs the profile switch will not stop.
+    extra_mb: VMs that do not exist yet (test probes), counted at full size."""
     rows = []
     for group, vms in (("profile", want), ("other running", others)):
         for vmid, cfg in sorted(vms.items()):
             rows.append({"vmid": vmid, "name": cfg.get("name", "?"), "group": group,
                          "memory_mb": int(cfg.get("memory", 512)), "floor_mb": vm_floor_mb(cfg)})
+    if extra_mb:
+        rows.append({"vmid": 0, "name": "(to create)", "group": "extra",
+                     "memory_mb": extra_mb, "floor_mb": extra_mb})
     alloc = sum(r["memory_mb"] for r in rows)
     floor = sum(r["floor_mb"] for r in rows)
     return {"rows": rows, "alloc_mb": alloc, "floor_mb": floor, "budget_mb": bud["budget_mb"],
@@ -115,6 +126,10 @@ def summarize(samples: list[dict]) -> dict:
     first, last = samples[0], samples[-1]
     swap_total = max(s["swap_total_mb"] for s in samples)
     peak_swap = max(s["swap_used_mb"] for s in samples)
+    # The guardrail limits swap on DISK. Samples from before zram existed have no disk fields: all
+    # their swap was on disk.
+    disk_total = max(s.get("disk_swap_total_mb", s["swap_total_mb"]) for s in samples)
+    peak_disk = max(s.get("disk_swap_used_mb", s["swap_used_mb"]) for s in samples)
     secs = max(last["ts"] - first["ts"], 1)
     vms: dict[str, dict] = {}
     for s in samples:
@@ -129,6 +144,8 @@ def summarize(samples: list[dict]) -> dict:
         "min_mem_avail_mb": min(s["mem_avail_mb"] for s in samples),
         "swap_total_mb": swap_total, "peak_swap_mb": peak_swap,
         "peak_swap_pct": round(100 * peak_swap / swap_total, 1) if swap_total else 0.0,
+        "disk_swap_total_mb": disk_total, "peak_disk_swap_mb": peak_disk,
+        "peak_disk_swap_pct": round(100 * peak_disk / disk_total, 1) if disk_total else 0.0,
         "peak_zram_mem_mb": max(s.get("zram_mem_mb", 0) for s in samples),
         "peak_ksm_saved_mb": max(s["ksm_saved_mb"] for s in samples),
         "max_psi_some10": max(s["psi_some10"] for s in samples),
@@ -140,7 +157,7 @@ def summarize(samples: list[dict]) -> dict:
     }
     out["peak_overcommit"] = round(out["peak_alloc_mb"] / out["mem_total_mb"], 2)
     out["balloon_reclaimed_mb"] = sum(v["maxmem_mb"] - v["min_balloon_mb"] for v in vms.values())
-    out["ok_swap"] = out["peak_swap_pct"] <= 100 * SWAP_FRACTION
+    out["ok_swap"] = out["peak_disk_swap_pct"] <= 100 * SWAP_FRACTION
     out["ok_psi"] = out["max_psi_full10"] < PSI_FULL_LIMIT
     out["ok"] = out["ok_swap"] and out["ok_psi"]
     return out
@@ -169,6 +186,13 @@ def api(path: str) -> object:
 
 def host_budget() -> dict:
     return budget(parse_meminfo(_read("/proc/meminfo")), parse_swaps(_read("/proc/swaps")))
+
+
+def disk_swap(swaps: list[dict]) -> dict:
+    """Swap on disk only: the slow kind the guardrail limits (zram is compressed RAM)."""
+    disk = [x for x in swaps if not x["zram"]]
+    return {"disk_swap_total_mb": sum(x["size_kb"] for x in disk) // 1024,
+            "disk_swap_used_mb": sum(x["used_kb"] for x in disk) // 1024}
 
 
 def zram_mem_mb() -> int:
@@ -201,6 +225,7 @@ def sample() -> dict:
         "mem_total_mb": mi["MemTotal"] // 1024, "mem_avail_mb": mi["MemAvailable"] // 1024,
         "swap_total_mb": mi["SwapTotal"] // 1024,
         "swap_used_mb": (mi["SwapTotal"] - mi["SwapFree"]) // 1024,
+        **disk_swap(parse_swaps(_read("/proc/swaps"))),
         "zram_mem_mb": zram_mem_mb(),
         "ksm_saved_mb": int(_read("/sys/kernel/mm/ksm/pages_sharing")) * PAGE_KB // 1024,
         "psi_some10": psi["some"]["avg10"], "psi_full10": psi["full"]["avg10"],
@@ -221,7 +246,7 @@ def cmd_preflight(args) -> int:
     running = {vm["vmid"] for vm in api("qemu") if vm.get("status") == "running"}
     want = {i: api(f"qemu/{i}/config") for i in want_ids if _exists(i)}
     others = {i: api(f"qemu/{i}/config") for i in running - managed}
-    p = plan(want, others, host_budget())
+    p = plan(want, others, host_budget(), args.extra_mb)
     for r in p["rows"]:
         print(f"  {r['vmid']:>5} {r['name']:<12} {r['group']:<13} "
               f"{r['memory_mb']:>6} MB  floor {r['floor_mb']:>6} MB")
@@ -263,15 +288,17 @@ def render(s: dict, title: str) -> str:
     mark = lambda ok: "PASS" if ok else "FAIL"  # noqa: E731
     lines = [
         f"# {title}", "",
-        f"{s['samples']} samples over {s['duration_s'] // 60} min. Guardrail: swap <= "
+        f"{s['samples']} samples over {s['duration_s'] // 60} min. Guardrail: disk swap <= "
         f"{int(100 * SWAP_FRACTION)}% and PSI full avg10 < {PSI_FULL_LIMIT}% "
         "(docs/host/memory.md).", "",
         "| Metric | Value | Check |", "| --- | --- | --- |",
         f"| Host RAM | {s['mem_total_mb']} MB | |",
         f"| Peak guest RAM allocated | {s['peak_alloc_mb']} MB ({s['peak_overcommit']}x RAM) | |",
         f"| Lowest MemAvailable | {s['min_mem_avail_mb']} MB | |",
-        f"| Peak swap used | {s['peak_swap_mb']} / {s['swap_total_mb']} MB "
-        f"({s['peak_swap_pct']}%) | {mark(s['ok_swap'])} |",
+        f"| Peak swap on disk | {s['peak_disk_swap_mb']} / {s['disk_swap_total_mb']} MB "
+        f"({s['peak_disk_swap_pct']}%) | {mark(s['ok_swap'])} |",
+        f"| Peak swap, all devices (disk + zram) | {s['peak_swap_mb']} / {s['swap_total_mb']} MB "
+        f"({s['peak_swap_pct']}%) | |",
         f"| Swapped in / out during the run | {s['swapin_mb']} / {s['swapout_mb']} MB | |",
         f"| Max PSI memory some / full (avg10) | {s['max_psi_some10']}% / "
         f"{s['max_psi_full10']}% | {mark(s['ok_psi'])} |",
@@ -314,6 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("preflight")
     p.add_argument("--want", required=True, help="VMIDs that will run (space separated)")
     p.add_argument("--managed", default="", help="VMIDs the caller stops if not wanted")
+    p.add_argument("--extra-mb", type=int, default=0, help="RAM of VMs the caller will create")
     p.set_defaults(fn=cmd_preflight)
     p = sub.add_parser("watch")
     p.add_argument("--out", required=True)

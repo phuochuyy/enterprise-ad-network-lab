@@ -45,12 +45,16 @@ class Parsing(unittest.TestCase):
 
 
 class Budget(unittest.TestCase):
-    def test_budget_counts_half_of_disk_swap_only(self):
+    def test_budget_half_of_disk_swap_plus_zram_credit(self):
         b = lm.budget(lm.parse_meminfo(MEMINFO), lm.parse_swaps(SWAPS), 2048, 0.5)
         # 23806 MB RAM - 2048 reserve + 50% of the 8191 MB disk swap; zram is not budgeted
         self.assertEqual(b["mem_total_mb"], 23806)
         self.assertEqual(b["disk_swap_mb"], 8191)
-        self.assertEqual(b["budget_mb"], 23806 - 2048 + 4095)
+        # zram (4095 MB) adds what compression gains at a 2.0 ratio: half of its size
+        self.assertEqual(b["zram_credit_mb"], 2047)
+        self.assertEqual(b["budget_mb"], 23806 - 2048 + 4095 + 2047)
+        no_zram = lm.budget(lm.parse_meminfo(MEMINFO), lm.parse_swaps(SWAPS)[:1], 2048, 0.5)
+        self.assertEqual(no_zram["budget_mb"], 23806 - 2048 + 4095)
 
     def test_floor(self):
         self.assertEqual(lm.vm_floor_mb({"memory": "2048", "balloon": "0"}), 2048)  # off
@@ -69,6 +73,10 @@ class Budget(unittest.TestCase):
         over = lm.plan(want, {999: {"name": "x", "memory": 4096}}, bud)
         self.assertFalse(over["fits"])
         self.assertEqual(over["headroom_mb"], 5000 - 2048 - 4096)
+        # Test probes that do not exist yet count at full size.
+        probes = lm.plan(want, {}, bud, extra_mb=3584)
+        self.assertEqual(probes["floor_mb"], 2048 + 3584)
+        self.assertFalse(probes["fits"])
 
 
 class Summary(unittest.TestCase):
@@ -89,6 +97,20 @@ class Summary(unittest.TestCase):
         s = lm.summarize([vm_sample(0, 4200, self.VMS1)])  # 51% of 8191 MB
         self.assertFalse(s["ok_swap"])
         self.assertFalse(s["ok"])
+
+    def test_guardrail_counts_disk_swap_only(self):
+        # 6 GB of swap in use of 12 GB total, but 3.5 GB of it in zram: disk 2.5/8 GB passes
+        z = vm_sample(0, 6000, self.VMS1)
+        z.update(swap_total_mb=12287, disk_swap_total_mb=8191, disk_swap_used_mb=2500)
+        s = lm.summarize([z])
+        self.assertTrue(s["ok_swap"])
+        self.assertEqual(s["peak_disk_swap_mb"], 2500)
+        z.update(disk_swap_used_mb=4200)  # 51% of the disk swap
+        self.assertFalse(lm.summarize([z])["ok_swap"])
+
+    def test_disk_swap_parsing(self):
+        self.assertEqual(lm.disk_swap(lm.parse_swaps(SWAPS)),
+                         {"disk_swap_total_mb": 8191, "disk_swap_used_mb": 3783})
 
     def test_psi_guardrail(self):
         self.assertFalse(lm.summarize([vm_sample(0, 0, self.VMS1, psi_full=12.0)])["ok"])
