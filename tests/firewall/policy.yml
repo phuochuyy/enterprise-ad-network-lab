@@ -125,7 +125,10 @@ cases:
   - { from: hq-bkp, to: br-bkr, proto: tcp, port: 6160, expect: allow, why: Veeam server to the Branch repository - installer }
   - { from: hq-bkp, to: br-bkr, proto: tcp, port: 2500, expect: allow, why: Backup copy data channel - first port }
   - { from: hq-bkp, to: br-bkr, proto: tcp, port: 3300, expect: allow, why: Backup copy data channel - last port }
-  - { from: hq-bkp, to: br-bkr, proto: tcp, port: 22, expect: deny, why: No SSH from the Veeam server to the repository }
+  # SSH: the network lets the Veeam server through; br-bkr01's own firewall only accepts it during
+  # its deployment window (the repository's hardening test checks that side).
+  - { from: hq-bkp, to: br-bkr, proto: tcp, port: 22, expect: allow, why: Veeam server SSH for the deployment window (host firewall decides) }
+  - { from: hq-srv, to: br-bkr, proto: tcp, port: 22, expect: deny, why: No SSH to the off-site repository from other HQ servers }
   - { from: hq-srv, to: br-bkr, proto: tcp, port: 6162, expect: deny, why: Other HQ servers cannot reach the off-site repository }
   - { from: hq-usr, to: br-bkr, proto: tcp, port: 6162, expect: deny, why: HQ users cannot reach the off-site repository }
   - { from: br-usr, to: br-bkr, proto: tcp, port: 6162, expect: deny, why: Branch users cannot reach the off-site repository }
