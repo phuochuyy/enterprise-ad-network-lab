@@ -75,6 +75,24 @@
   loop_control:
     label: "{{ item.name }} {{ item.ip }}"
 
+# The traffic shaper is dummynet under ipfw: a pipe only exists once OPNsense loaded the rules.
+- name: Read the traffic shaper pipes
+  ansible.builtin.command: ipfw pipe show
+  register: opnsense_pipes
+  changed_when: false
+  when: opnsense_shaper_pipes | default([]) | length > 0
+- name: Every shaper pipe is in force with its bandwidth
+  ansible.builtin.assert:
+    that: opnsense_pipes.stdout is search(opnsense_pipe_line, multiline=True)
+    fail_msg: "pipe {{ item.number }} ({{ item.name }}) not at {{ item.bandwidth }} {{ item.metric }}/s: {{ opnsense_pipes.stdout }}"
+    quiet: true
+  loop: "{{ opnsense_shaper_pipes | default([]) }}"
+  loop_control:
+    label: "{{ item.name }} {{ item.bandwidth }} {{ item.metric }}/s"
+  vars:
+    # ipfw prints "10000: 200.000 Mbit/s    0 ms burst 0"
+    opnsense_pipe_line: "^{{ '%05d' | format(item.number) }}:\\s+{{ item.bandwidth }}\\.000 {{ item.metric }}"
+
 - name: Read packet filter status
   ansible.builtin.command: pfctl -s info
   register: opnsense_pf

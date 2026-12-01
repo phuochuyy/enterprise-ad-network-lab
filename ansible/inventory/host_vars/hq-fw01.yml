@@ -31,6 +31,7 @@ opnsense_rules:
   - { iface: SERVERS, proto: ICMP, src: "SERVERS:net", dst: any, descr: Servers ping }
   - { iface: SERVERS, proto: UDP, src: DCS, dst: self, port: "67", descr: DHCP replies from the DCs to the relay }
   - { iface: SERVERS, proto: TCP, src: HQ_DCS, dst: BR_DCS, port: PORTS_DHCP_FAILOVER, descr: DHCP failover HQ DC to Branch DC }
+  - { iface: SERVERS, proto: TCP, src: HQ_BACKUP_HOSTS, dst: BR_BACKUP_REPO, port: PORTS_VEEAM_REPO, descr: Off-site backup copy to br-bkr01 }
 
   - { iface: USERS, proto: TCP, src: "USERS:net", dst: DCS, port: PORTS_AD_TCP, descr: Users to domain controllers (TCP) }
   - { iface: USERS, proto: UDP, src: "USERS:net", dst: DCS, port: PORTS_AD_UDP, descr: Users to domain controllers (UDP) }

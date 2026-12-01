@@ -221,5 +221,60 @@
       </destinations>
 {% endfor %}
     </DHCRelay>
+{# Traffic shaper (dummynet): fields from OPNsense's TrafficShaper model (26.7, version 1.0.3).
+   Required fields are written explicitly; a rule targets its pipe by uuid. #}
+{% if opnsense_shaper_pipes | default([]) %}
+    <TrafficShaper version="1.0.3">
+      <pipes>
+{% for p in opnsense_shaper_pipes %}
+        <pipe uuid="{{ (inventory_hostname ~ '/shaper-pipe/' ~ p.name) | to_uuid }}">
+          <number>{{ p.number }}</number>
+          <enabled>1</enabled>
+          <bandwidth>{{ p.bandwidth }}</bandwidth>
+          <bandwidthMetric>{{ p.metric }}</bandwidthMetric>
+          <queue/>
+          <mask>none</mask>
+          <buckets/>
+          <scheduler/>
+          <codel_enable>0</codel_enable>
+          <codel_target/>
+          <codel_interval/>
+          <codel_ecn_enable>0</codel_ecn_enable>
+          <pie_enable>0</pie_enable>
+          <fqcodel_quantum/>
+          <fqcodel_limit/>
+          <fqcodel_flows/>
+          <origin>TrafficShaper</origin>
+          <delay/>
+          <description>{{ p.name | e }}</description>
+        </pipe>
+{% endfor %}
+      </pipes>
+      <queues/>
+      <rules>
+{% for r in opnsense_shaper_rules | default([]) %}
+        <rule uuid="{{ (inventory_hostname ~ '/shaper-rule/' ~ r.pipe ~ '/' ~ r.sequence) | to_uuid }}">
+          <enabled>1</enabled>
+          <sequence>{{ r.sequence }}</sequence>
+          <interface>{{ ifmap[r.iface] }}</interface>
+          <interface2/>
+          <proto>ip</proto>
+          <iplen/>
+          <source>{{ r.src | join(',') }}</source>
+          <source_not>0</source_not>
+          <src_port>any</src_port>
+          <destination>{{ r.dst | join(',') }}</destination>
+          <destination_not>0</destination_not>
+          <dst_port>any</dst_port>
+          <dscp/>
+          <direction>{{ r.direction }}</direction>
+          <target>{{ (inventory_hostname ~ '/shaper-pipe/' ~ r.pipe) | to_uuid }}</target>
+          <description>{{ r.descr | e }}</description>
+          <origin>TrafficShaper</origin>
+        </rule>
+{% endfor %}
+      </rules>
+    </TrafficShaper>
+{% endif %}
   </OPNsense>
 </opnsense>

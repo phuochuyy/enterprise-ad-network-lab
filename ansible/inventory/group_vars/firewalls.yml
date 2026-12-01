@@ -43,6 +43,11 @@ opnsense_aliases_common:
   - { name: PORTS_AD_UDP, type: port, content: ["53", "88", "123", "389", "464"], description: AD DS client ports (UDP) }
   - { name: PORTS_INFRA_UDP, type: port, content: ["53", "123"], description: DNS and NTP on the firewall }
   - { name: PORTS_DHCP_FAILOVER, type: port, content: ["647"], description: Windows DHCP failover partner traffic }
+  # Off-site backup copy (hyperv-ha-dr-lab #25): HQ's Veeam server and hardened repository write
+  # to the Branch hardened repository through the site-to-site tunnel, and nothing else does.
+  - { name: HQ_BACKUP_HOSTS, type: host, content: [172.16.20.51, 172.16.20.52], description: hq-bkp01 (Veeam) and hq-bkr01 (HQ repository) }
+  - { name: BR_BACKUP_REPO, type: host, content: [172.17.20.52], description: br-bkr01 - Branch hardened repository (off-site copy) }
+  - { name: PORTS_VEEAM_REPO, type: port, content: ["6160", "6162", "2500:3300"], description: Veeam installer, data mover and data channels }
 
 # WireGuard (issue #6). Keys come from secrets.json (scripts/lab-secrets.sh), never from the repo.
 # Each instance: name, instance (wgN), port, tunnel address, peers (keys of opnsense_wg_peers).

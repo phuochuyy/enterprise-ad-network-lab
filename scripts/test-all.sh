@@ -5,7 +5,7 @@
 # as one).
 #
 # Needs the ad-lab VMs running (hyperv-ha-dr-lab: scripts/lab-profile.sh ad-lab). The suites
-# create up to 7 probe VMs of 512 MB, so the run first checks that they fit the host memory
+# create up to 9 probe VMs of 512 MB, so the run first checks that they fit the host memory
 # budget, then records host memory throughout into docs/capacity/test-all.md (ADR-0006).
 #
 # Usage: scripts/test-all.sh 2>&1 | tee test-all.log
@@ -14,7 +14,7 @@ set -uo pipefail
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
 SUITES=(fw-policy-test dhcp-failover-test fs-access-test gpo-logon-test linux-join-test)
 LAB_MEM="${ROOT}/scripts/host/lab-mem.py"
-PROBES_MB=$((7 * 512)) # the largest probe set: fw-policy-test (tests/firewall/policy.yml)
+PROBES_MB=$((9 * 512)) # the largest probe set: fw-policy-test (tests/firewall/policy.yml)
 STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/lab"
 failed=0
 start=$(date +%s)
