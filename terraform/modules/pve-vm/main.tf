@@ -136,6 +136,8 @@ resource "proxmox_virtual_environment_vm" "this" {
 
   lifecycle {
     # Installers eject their ISO; Windows sysprep rewrites the description - neither is drift we care about.
-    ignore_changes = [cdrom, description]
+    # Power state belongs to the RAM profiles (scripts/lab-profile.sh in hyperv-ha-dr-lab, ADR-0006):
+    # `started` applies at creation only, so an apply never starts VMs a profile stopped.
+    ignore_changes = [cdrom, description, started]
   }
 }

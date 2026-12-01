@@ -6,7 +6,7 @@ locals {
   linux_servers = {
     hq-lnx01 = {
       vm_id     = 221, trunk = "vmbr10", vlan = 20, ip = "172.16.20.61", gateway = "172.16.20.1",
-      memory_mb = 1024, site = "site-hq", profile = "lab-core", role = "linux"
+      memory_mb = 1024, memory_min_mb = 512, site = "site-hq", profile = "lab-core", role = "linux"
     }
   }
 }
@@ -23,6 +23,7 @@ module "linux_server" {
   bios           = "seabios"
   cpu_cores      = 1
   memory_mb      = each.value.memory_mb
+  memory_min_mb  = each.value.memory_min_mb # ballooning floor (ADR-0006)
   disks          = [{ interface = "scsi0", size_gb = 16 }]
   tags           = [each.value.site, each.value.profile, each.value.role]
 

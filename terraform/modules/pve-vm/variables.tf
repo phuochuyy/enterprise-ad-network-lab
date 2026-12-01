@@ -153,7 +153,7 @@ variable "network_devices" {
 # Lifecycle & guest integration
 # ---------------------------------------------------------------------------
 variable "started" {
-  description = "Start the VM after creation."
+  description = "Start the VM after creation. Later changes are ignored: power state is operational (RAM profiles), not configuration."
   type        = bool
   default     = true
 }
