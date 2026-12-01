@@ -46,3 +46,14 @@ fs_shares:
   - { name: Sales, description: Sales department, rw: [G-Sales], ro: [G-Management] }
   - { name: IT, description: IT department, rw: [G-IT-Admins], ro: [] }
   - { name: Public, description: Company-wide read-only documents, rw: [G-IT-Admins], ro: [Domain Users] }
+
+# Patch management (issue #34, playbooks/patch.yml). Windows Update categories installed; the
+# gates retry this often after a reboot before they fail (services, replication and DHCP
+# failover take minutes to settle). Snapshots are taken for non-DC hosts only: rolling a DC back
+# to a snapshot is a USN rollback (docs/patching/README.md).
+patch_win_categories: [SecurityUpdates, CriticalUpdates, UpdateRollups, Updates]
+patch_gate_retries: 20
+patch_gate_delay: 30
+patch_snapshot_prefix: prepatch
+patch_dry_run: false # true: gates and orchestration only, nothing installed (scripts/patch-gate-test.sh)
+patch_inject_gate_failure: "" # a host name: its post-patch gate fails on purpose (the gate test)

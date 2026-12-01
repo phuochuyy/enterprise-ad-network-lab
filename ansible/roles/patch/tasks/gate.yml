@@ -1,0 +1,56 @@
+# Health gate. The host's own services, and for every host the domain as a whole (replication and
+# DHCP failover on each DC), so patching a member never hides a broken domain. Retried: right
+# after a reboot services, replication and failover need minutes to settle.
+- name: "Services running (Windows), gate {{ patch_phase }}"
+  when: patch_is_windows
+  ansible.windows.win_powershell:
+    parameters:
+      NamesJson: "{{ health_services | to_json }}"
+    script: |
+      param([string]$NamesJson)
+      $Ansible.Changed = $false
+      $down = @($NamesJson | ConvertFrom-Json | ForEach-Object { $_ } |
+          Where-Object { (Get-Service $_ -ErrorAction SilentlyContinue).Status -ne 'Running' })
+      if ($down) { throw "not running: $($down -join ', ')" }
+  register: patch_gate_svc
+  until: patch_gate_svc is succeeded
+  retries: "{{ patch_gate_retries }}"
+  delay: "{{ patch_gate_delay }}"
+
+- name: "Services and domain membership (Linux), gate {{ patch_phase }}"
+  when: not patch_is_windows
+  ansible.builtin.shell: |
+    set -eo pipefail
+    for s in {{ health_services | join(' ') }}; do systemctl is-active -q "$s"; done
+    realm list | grep -q 'configured: kerberos-member'
+    getent passwd "administrator@{{ ad_domain }}" >/dev/null
+  args:
+    executable: /bin/bash
+  changed_when: false
+  register: patch_gate_lnx
+  until: patch_gate_lnx is succeeded
+  retries: "{{ patch_gate_retries }}"
+  delay: "{{ patch_gate_delay }}"
+
+- name: "Every DC advertises, replicates and has DHCP failover Normal, gate {{ patch_phase }}"
+  ansible.windows.win_powershell:
+    script: |
+      $Ansible.Changed = $false
+      $diag = dcdiag /test:Advertising /test:Services /q 2>&1 | Out-String
+      if ($diag.Trim()) { throw "dcdiag: $($diag.Trim())" }
+      $fail = @(repadmin /showrepl localhost /csv | ConvertFrom-Csv | Where-Object { [int]$_.'Number of Failures' -gt 0 })
+      if ($fail) { throw "replication failing from: $(($fail.'Source DSA' | Sort-Object -Unique) -join ', ')" }
+      $fo = @(Get-DhcpServerv4Failover)
+      $bad = @($fo | Where-Object State -ne 'Normal')
+      if (-not $fo -or $bad) { throw "DHCP failover not Normal: $(($fo | ForEach-Object { "$($_.Name)=$($_.State)" }) -join ', ')" }
+  delegate_to: "{{ item }}"
+  loop: "{{ groups['domain_controllers'] }}"
+  register: patch_gate_dom
+  until: patch_gate_dom is succeeded
+  retries: "{{ patch_gate_retries }}"
+  delay: "{{ patch_gate_delay }}"
+
+- name: "Injected failure (gate test), gate {{ patch_phase }}"
+  ansible.builtin.fail:
+    msg: "injected gate failure on {{ inventory_hostname }} (patch_inject_gate_failure)"
+  when: patch_phase == 'post' and patch_inject_gate_failure == inventory_hostname

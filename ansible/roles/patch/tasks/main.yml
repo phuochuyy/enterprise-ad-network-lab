@@ -1,0 +1,61 @@
+# One host through the patch cycle. playbooks/patch.yml runs it one host at a time, ring by ring,
+# with any_errors_fatal: a failure anywhere stops the rollout before the next host.
+- name: Patch cycle
+  block:
+    - name: Start the record
+      ansible.builtin.set_fact:
+        patch_t0: "{{ lookup('ansible.builtin.pipe', 'date +%s') | int }}"
+        patch_is_dc: "{{ inventory_hostname in groups['domain_controllers'] }}"
+        patch_is_windows: "{{ inventory_hostname in groups['windows'] }}"
+        patch_ring: "{{ group_names | select('match', '^patch_ring_') | first }}"
+        patch_installed: []
+        patch_snapshot: ""
+
+    - name: Gate before patching
+      ansible.builtin.include_tasks: gate.yml
+      vars:
+        patch_phase: pre
+
+    - name: Version before
+      ansible.builtin.include_tasks: version.yml
+      vars:
+        patch_phase: before
+
+    - name: Snapshot (never a DC)
+      ansible.builtin.include_tasks: snapshot.yml
+      when: not patch_is_dc and not patch_dry_run
+
+    - name: Updates (Windows)
+      ansible.builtin.include_tasks: windows.yml
+      when: patch_is_windows and not patch_dry_run
+
+    - name: Updates (Linux)
+      ansible.builtin.include_tasks: linux.yml
+      when: not patch_is_windows and not patch_dry_run
+
+    - name: Version after
+      ansible.builtin.include_tasks: version.yml
+      vars:
+        patch_phase: after
+
+    - name: Gate after patching
+      ansible.builtin.include_tasks: gate.yml
+      vars:
+        patch_phase: post
+
+    - name: Record the result
+      ansible.builtin.include_tasks: record.yml
+      vars:
+        patch_status: ok
+        patch_error: ""
+
+  rescue:
+    - name: Record the failure
+      ansible.builtin.include_tasks: record.yml
+      vars:
+        patch_status: failed
+        patch_error: "{{ (ansible_failed_result.msg | default(ansible_failed_result)) | string | truncate(400) }}"
+
+    - name: Stop the rollout
+      ansible.builtin.fail:
+        msg: "{{ inventory_hostname }}: patch cycle failed, rollout stopped - {{ ansible_failed_result.msg | default('see above') }}"

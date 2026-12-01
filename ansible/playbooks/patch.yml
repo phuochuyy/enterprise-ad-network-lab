@@ -1,0 +1,75 @@
+# Patch management (issue #34): rings in order, one host at a time, each host gated before and
+# after. Any failure stops the rollout (any_errors_fatal) and leaves the failed host's snapshot.
+# Run through scripts/patch.sh, which sets patch_run_id and writes the report.
+- name: Run setup - an id and a record directory
+  hosts: localhost
+  gather_facts: false
+  tasks:
+    - name: Run id given (scripts/patch.sh)
+      ansible.builtin.assert:
+        that: patch_run_id is defined and patch_run_id | length > 0
+        fail_msg: run through scripts/patch.sh (it sets patch_run_id)
+        quiet: true
+
+    - name: Record directory
+      ansible.builtin.file:
+        path: "{{ playbook_dir }}/../build/patching/{{ patch_run_id }}"
+        state: directory
+        mode: "0755"
+
+- name: Pre-flight - every host answers
+  hosts: patch_ring_1_pilot:patch_ring_2_branch:patch_ring_3_hq
+  gather_facts: false
+  any_errors_fatal: true
+  tasks:
+    - name: Windows hosts answer
+      ansible.windows.win_ping:
+      when: inventory_hostname in groups['windows']
+
+    - name: Linux hosts answer
+      ansible.builtin.ping:
+      when: inventory_hostname not in groups['windows']
+
+- name: "Ring 1: pilot"
+  hosts: patch_ring_1_pilot
+  serial: 1
+  any_errors_fatal: true
+  max_fail_percentage: 0
+  gather_facts: false
+  roles:
+    - patch
+
+- name: "Ring 2: branch"
+  hosts: patch_ring_2_branch
+  serial: 1
+  any_errors_fatal: true
+  max_fail_percentage: 0
+  gather_facts: false
+  roles:
+    - patch
+
+- name: "Ring 3: HQ"
+  hosts: patch_ring_3_hq
+  serial: 1
+  any_errors_fatal: true
+  max_fail_percentage: 0
+  gather_facts: false
+  roles:
+    - patch
+
+- name: Rollout succeeded - remove the pre-patch snapshots
+  hosts: patch_ring_1_pilot:patch_ring_2_branch:patch_ring_3_hq
+  gather_facts: false
+  tasks:
+    - name: Delete the snapshot
+      when: patch_snapshot | default('') | length > 0
+      delegate_to: localhost
+      no_log: true # the request carries the API token
+      vars:
+        pve_tok: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'HOME') + '/.config/pve/terraform-token.json') | from_json }}"
+      ansible.builtin.uri:
+        url: "https://127.0.0.1:8006/api2/json/nodes/pve/qemu/{{ pve_vmid }}/snapshot/{{ patch_snapshot }}"
+        method: DELETE
+        headers:
+          Authorization: "PVEAPIToken={{ pve_tok['full-tokenid'] }}={{ pve_tok['value'] }}"
+        validate_certs: false

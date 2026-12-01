@@ -1,0 +1,15 @@
+# Windows Update straight from Microsoft (no WSUS in the lab). win_updates reboots and searches
+# again until nothing is left, so a servicing stack update followed by the cumulative update is
+# one task. It runs the search and install as SYSTEM through a scheduled task.
+- name: "Windows Update: {{ patch_win_categories | join(', ') }}"
+  ansible.windows.win_updates:
+    category_names: "{{ patch_win_categories }}"
+    reboot: true
+    reboot_timeout: 3600
+  register: patch_wu
+
+- name: Keep what was installed (update titles carry the KB number)
+  ansible.builtin.set_fact:
+    patch_installed: >-
+      {{ (patch_wu.updates | default({})).values() | selectattr('installed', 'defined')
+         | selectattr('installed') | map(attribute='title') | list }}

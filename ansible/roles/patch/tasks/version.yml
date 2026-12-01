@@ -1,0 +1,23 @@
+- name: "OS version (Windows), {{ patch_phase }}"
+  when: patch_is_windows
+  ansible.windows.win_powershell:
+    script: |
+      $Ansible.Changed = $false
+      $cv = Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion'
+      $boot = (Get-CimInstance Win32_OperatingSystem).LastBootUpTime.ToString('s')
+      @{ version = "$($cv.CurrentBuild).$($cv.UBR)"; boot = $boot }
+  register: patch_ver_win
+
+- name: "OS version (Linux), {{ patch_phase }}"
+  when: not patch_is_windows
+  ansible.builtin.shell: |
+    set -o pipefail
+    echo "{\"version\": \"$(uname -r)\", \"boot\": \"$(uptime -s)\", \"pending\": $(apt-get -s dist-upgrade 2>/dev/null | grep -c '^Inst ')}"
+  args:
+    executable: /bin/bash
+  changed_when: false
+  register: patch_ver_lnx
+
+- name: "Keep the version {{ patch_phase }}"
+  ansible.builtin.set_fact:
+    "patch_{{ patch_phase }}": "{{ patch_ver_win.output[0] if patch_is_windows else (patch_ver_lnx.stdout | from_json) }}"

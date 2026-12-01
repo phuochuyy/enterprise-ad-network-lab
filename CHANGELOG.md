@@ -8,6 +8,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 ### Added
 
 - Admin workstation `playbooks/admin-tools.yml`: RSAT and the Hyper-V tools on br-cl01, run as SYSTEM because DISM fails in a WinRM logon. Walkthrough: `docs/demo/ad-and-network.md`.
+- Ring-based patch pipeline (#34, `docs/patching/`):
+  - rings pilot -> branch DC -> HQ;
+  - health gates on every DC for every host;
+  - Proxmox snapshots for non-DC hosts;
+  - per-host records and a report;
+  - `scripts/patch-gate-test.sh` proves that a failed gate stops the rollout.
+  - First run: every Windows Server host moved from 20348.587 to 20348.2113, and the client to 26100.9974.
 - Memory overcommit by design (#32, ADR-0006, `docs/host/memory.md`):
   - A budget of RAM minus 2 GB plus 50% of disk swap.
   - `scripts/host/lab-mem.py` (`budget`, `preflight`, `watch`, `report`, `pressure`), with unit tests in CI (`python-unit`).
