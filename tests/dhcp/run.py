@@ -36,7 +36,7 @@ LEASE = 'cat /run/systemd/netif/leases/* 2>/dev/null'
 def winrm_ps(ip: str, script: str) -> str:
     with open(SECRETS) as fh:
         pw = json.load(fh)["admin_password"]
-    s = winrm.Session(f"https://{ip}:5986/wsman", auth=("Administrator", pw),
+    s = winrm.Session(f"https://{ip}:5986/wsman", auth=("CORP\\Administrator", pw),
                       transport="ntlm", server_cert_validation="ignore")
     r = s.run_ps(script)
     if r.status_code != 0:
