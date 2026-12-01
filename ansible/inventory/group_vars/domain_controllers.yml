@@ -76,7 +76,7 @@ dhcp_scopes:
 
 # --- GPO baseline (issue #9) -----------------------------------------------------------------
 ad_password_policy:
-  min_length: 12
+  min_length: 14 # CIS 1.1.4 (was 12 until #33)
   complexity: true
   history: 24
   max_age_days: 90
@@ -84,6 +84,12 @@ ad_password_policy:
   lockout_threshold: 5
   lockout_duration_minutes: 15
   lockout_window_minutes: 15
+
+# Domain account settings that, like the password policy, only take effect from the Default
+# Domain Policy (gpo_baseline/tasks/password_policy.yml): CIS 2.3.1.4 and 2.3.11.6 (issue #33).
+ad_domain_account_settings:
+  NewGuestName: '"CORP-Guest"'
+  ForceLogoffWhenHourExpire: 1
 
 # Group Policy Preferences drive maps (user side, linked to OU=CORP). groups = item-level
 # targeting (any of them); no groups = everyone. Paths go through the DFS namespace.
@@ -109,3 +115,109 @@ gpo_retired: [CORP-C-RemovableStorageDeny]
 
 # Services the patch gates require running before and after patching (playbooks/patch.yml).
 health_services: [NTDS, DNS, Netlogon, Kdc, DHCPServer, W32Time]
+
+# --- AD hardening (issue #33, docs/hardening/README.md, ADR-0007) ------------------------------
+# Tiered admin model. Tier 0 = the forest: DCs, AD, the accounts that administer it. Named Tier 0
+# admins live in OU=Admin, are Domain Admins through ad_tier0.group, sit in Protected Users (no
+# NTLM, no delegation, no cached credentials, 4 h TGT) and get the Tier 0 password policy. They
+# are DENIED every logon type (deny_rights) on member servers and workstations, so their
+# credentials never land on a lower-tier host. The deny rights are written by the CIS GPOs of
+# those tiers (role cis_baseline: a user right has one owner GPO per tier).
+# The built-in Administrator is the break-glass account and the automation identity (Ansible,
+# tests: NTLM over WinRM); it is the one documented exception (ADR-0007) until certificate-based
+# WinRM (AD CS, #35) lets automation move to Kerberos and a Tier 1 account.
+ad_tier0:
+  group: G-Tier0-Admins
+  admins:
+    - { name: t0.admin01, given: Tier0, surname: Admin01 }
+  deny_rights: [SeDenyInteractiveLogonRight, SeDenyRemoteInteractiveLogonRight, SeDenyNetworkLogonRight,
+                SeDenyBatchLogonRight, SeDenyServiceLogonRight]
+
+# Fine-grained password policy for Tier 0 (stricter than the domain policy, ad_password_policy: 14).
+ad_tier0_pso:
+  name: PSO-Tier0-Admins
+  precedence: 10
+  min_length: 16
+  history: 24
+  max_age_days: 180
+  min_age_days: 1
+  lockout_threshold: 5
+  lockout_duration_minutes: 30
+  lockout_window_minutes: 30
+
+# Lower-tier OUs: Tier 0 is denied here, Windows LAPS manages the local Administrator here.
+ad_lower_tier_ous:
+  - OU=Servers,OU=HQ,OU=CORP
+  - OU=Servers,OU=Branch,OU=CORP
+  - OU=Workstations,OU=HQ,OU=CORP
+  - OU=Workstations,OU=Branch,OU=CORP
+
+# Windows LAPS (built in since the April 2023 CU - the patch pipeline, #34, brought every server
+# to 20348.2113). Passwords are encrypted in AD (DFL 2016+). Two scopes, two decryptors:
+# - members and clients: the local Administrator; laps.readers may read AND decrypt it;
+# - domain controllers: the DSRM password (a DC has no local accounts); Tier 0 only (Domain
+#   Admins). The DC restore drill of hyperv-ha-dr-lab does not need it: it works through the
+#   guest agent as SYSTEM.
+laps:
+  readers: DL-LAPS-Read
+  reader_members: [G-IT-Admins, Domain Admins]
+  gpo: CORP-C-LAPS
+  dc_gpo: CORP-C-LAPS-DSRM
+  dc_decryptor: CORP\Domain Admins
+  # HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\LAPS (the Windows LAPS GPO path);
+  # meets CIS 18.9.25.x. ADPasswordEncryptionPrincipal is added per GPO (who may decrypt).
+  values:
+    - { name: BackupDirectory, type: DWord, value: 2, why: Back up the password to Active Directory }
+    - { name: PasswordComplexity, type: DWord, value: 4, why: Large + small letters + numbers + specials }
+    - { name: PasswordLength, type: DWord, value: 20, why: 20 characters }
+    - { name: PasswordAgeDays, type: DWord, value: 30, why: Rotate every 30 days }
+    - { name: PwdExpirationProtectionEnabled, type: DWord, value: 1, why: No expiry beyond the policy }
+    - { name: ADPasswordEncryptionEnabled, type: DWord, value: 1, why: Encrypt the password in AD (DFL 2016+) }
+    - { name: PostAuthenticationActions, type: DWord, value: 3, why: After use - reset the password and log off }
+    - { name: PostAuthenticationResetDelay, type: DWord, value: 8, why: ... 8 hours after the first use }
+
+# Advanced audit policy: the subcategories of the Microsoft security baseline for Windows Server
+# 2022, plus the four more CIS asks for (Application and Distribution Group Management,
+# Authorization Policy Change, IPsec Driver). Linked to the Domain Controllers OU and OU=CORP
+# (every server and client).
+# value: 1 = Success, 2 = Failure, 3 = Success and Failure. Names are auditpol's English names;
+# the GUIDs are looked up on the DC (auditpol /list /subcategory:* /v).
+gpo_audit:
+  name: CORP-C-AuditPolicy
+  links: ["OU=Domain Controllers", "OU=CORP"]
+  security_log_max_kb: 196608
+  subcategories:
+    - { name: Credential Validation, value: 3 }
+    - { name: Kerberos Authentication Service, value: 3 }
+    - { name: Kerberos Service Ticket Operations, value: 3 }
+    - { name: Computer Account Management, value: 1 }
+    - { name: Other Account Management Events, value: 1 }
+    - { name: Security Group Management, value: 1 }
+    - { name: Application Group Management, value: 3 }
+    - { name: Distribution Group Management, value: 1 }
+    - { name: User Account Management, value: 3 }
+    - { name: Plug and Play Events, value: 1 }
+    - { name: Process Creation, value: 1 }
+    - { name: Directory Service Access, value: 2 }
+    - { name: Directory Service Changes, value: 1 }
+    - { name: Account Lockout, value: 2 }
+    - { name: Group Membership, value: 1 }
+    - { name: Logon, value: 3 }
+    - { name: Logoff, value: 1 }
+    - { name: Other Logon/Logoff Events, value: 3 }
+    - { name: Special Logon, value: 1 }
+    - { name: Detailed File Share, value: 2 }
+    - { name: File Share, value: 3 }
+    - { name: Other Object Access Events, value: 3 }
+    - { name: Removable Storage, value: 3 }
+    - { name: Audit Policy Change, value: 1 }
+    - { name: Authentication Policy Change, value: 1 }
+    - { name: Authorization Policy Change, value: 1 }
+    - { name: MPSSVC Rule-Level Policy Change, value: 3 }
+    - { name: Other Policy Change Events, value: 2 }
+    - { name: Sensitive Privilege Use, value: 3 }
+    - { name: Other System Events, value: 3 }
+    - { name: Security State Change, value: 1 }
+    - { name: Security System Extension, value: 1 }
+    - { name: IPsec Driver, value: 3 }
+    - { name: System Integrity, value: 3 }

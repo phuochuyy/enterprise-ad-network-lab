@@ -7,6 +7,15 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- AD hardening and compliance (#33, ADR-0007, `docs/hardening/`):
+  - `playbooks/hardening.yml`, idempotent:
+    - AD Recycle Bin;
+    - named Tier 0 admins in OU=Admin (Domain Admins, Protected Users and `PSO-Tier0-Admins` through `G-Tier0-Admins`), denied every logon type on member servers and workstations by the deny rights of those tiers' CIS GPOs;
+    - Windows LAPS for the members' local Administrator (read by `DL-LAPS-Read`) and the DCs' DSRM password (Domain Admins only), encrypted in AD;
+    - advanced audit policy;
+    - CIS baseline GPOs: registry settings generated from the CIS finding list minus the exception register, plus user rights and account settings (one owner GPO per right; the DC GPO is linked ahead of the Default Domain Controllers Policy).
+  - `scripts/hardening-test.sh` proves each control on the live lab.
+  - `playbooks/compliance.yml`: CIS-aligned scan with HardeningKitty (MIT, pinned, SHA-256 verified). The report shows the pass and compliant % per host; every accepted deviation is justified in `docs/hardening/cis-exceptions.yml`.
 - Admin workstation `playbooks/admin-tools.yml`: RSAT and the Hyper-V tools on br-cl01, run as SYSTEM because DISM fails in a WinRM logon. Walkthrough: `docs/demo/ad-and-network.md`.
 - Ring-based patch pipeline (#34, `docs/patching/`):
   - rings pilot -> branch DC -> HQ;
@@ -29,6 +38,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Changed
 
+- Ansible and the tests reach member servers and clients as `CORP\Administrator`, because LAPS owns the local Administrator. `domain_member` falls back to the template's local account only before the join.
+- Both DCs ran on the Private network profile (NLA starts before AD DS), so their Domain firewall profile was not in force. They now expect the domain at boot (`AlwaysExpectDomainController`).
+- GPO replication convergence moved to `gpo_baseline/tasks/converge.yml`, where other roles can reuse it.
 - hq-dc01 right-sized from 2560 to 2048 MB, the same as br-dc01 (measured commit about 1.4 GB).
 - Module `pve-vm`: `started` applies at creation only (`ignore_changes`), so an apply never starts VMs that a RAM profile stopped.
 

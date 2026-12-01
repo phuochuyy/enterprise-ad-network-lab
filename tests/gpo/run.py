@@ -13,7 +13,7 @@
    first run), so the test removes the autologon credentials itself after every logon - and in
    a finally block if anything fails - and checks they are gone.
 
-Everything runs over WinRM (HTTPS, NTLM) as the local/domain Administrator. Writes a report.
+Everything runs over WinRM (HTTPS, NTLM) as the domain Administrator (LAPS owns the local one). Writes a report.
 
 Usage: run.py <logon.yml> <report.md>
 """
@@ -37,7 +37,7 @@ class Host:
         self.ip, self.password = ip, password
 
     def ps(self, script: str, timeout: int = 120) -> str:
-        s = winrm.Session(f"https://{self.ip}:5986/wsman", auth=("Administrator", self.password),
+        s = winrm.Session(f"https://{self.ip}:5986/wsman", auth=("CORP\\Administrator", self.password),
                           transport="ntlm", server_cert_validation="ignore",
                           operation_timeout_sec=timeout, read_timeout_sec=timeout + 30)
         r = s.run_ps(script)

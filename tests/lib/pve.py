@@ -55,7 +55,19 @@ def wait_agent(name: str, vmid: int, timeout: float = 600) -> None:
 
 
 def wait_ready(name: str, vmid: int) -> None:
-    """Guest agent answers and cloud-init has finished."""
+    """Guest agent answers and cloud-init has finished.
+
+    A probe must not upgrade packages on its first boot: Proxmox's generated user-data does it
+    unless the VM has ciupgrade=0 (default 1), and a probe then downloads whatever Ubuntu released
+    since the template was built. On 2026-12-01 that was 21 MB per probe, seven probes at once
+    over the host's Wi-Fi: cloud-init ran past 10 minutes and three suites failed. Clones inherit
+    the setting from the template; only root@pam may set it (`qm set <template> --ciupgrade 0`),
+    so it is checked here instead of failing ten minutes later.
+    """
+    upgrade = (api("GET", f"qemu/{vmid}/config").get("data") or {}).get("ciupgrade", 1)
+    if str(upgrade) != "0":
+        raise RuntimeError(f"{name}: ciupgrade={upgrade} - the probe would upgrade packages at boot. "
+                           f"As root on the host: qm set <template> --ciupgrade 0")
     wait_agent(name, vmid)
     agent_exec(vmid, ["cloud-init", "status", "--wait"], timeout=600)
 

@@ -4,27 +4,7 @@
   ansible.windows.win_feature:
     name: GPMC
 - name: Domain password and lockout policy
-  ansible.windows.win_powershell:
-    parameters:
-      PolicyJson: "{{ ad_password_policy | to_json }}"
-    script: |
-      param([string]$PolicyJson)
-      $ErrorActionPreference = 'Stop'
-      $p = $PolicyJson | ConvertFrom-Json
-      $want = @{
-          MinPasswordLength           = [int]$p.min_length
-          ComplexityEnabled           = [bool]$p.complexity
-          PasswordHistoryCount        = [int]$p.history
-          MaxPasswordAge              = [TimeSpan]::FromDays($p.max_age_days)
-          MinPasswordAge              = [TimeSpan]::FromDays($p.min_age_days)
-          LockoutThreshold            = [int]$p.lockout_threshold
-          LockoutDuration             = [TimeSpan]::FromMinutes($p.lockout_duration_minutes)
-          LockoutObservationWindow    = [TimeSpan]::FromMinutes($p.lockout_window_minutes)
-      }
-      $cur = Get-ADDefaultDomainPasswordPolicy
-      $diff = @($want.Keys | Where-Object { $cur.$_ -ne $want[$_] })
-      $Ansible.Changed = $diff.Count -gt 0
-      if ($Ansible.Changed) { Set-ADDefaultDomainPasswordPolicy -Identity $env:USERDNSDOMAIN @want }
+  ansible.builtin.include_tasks: password_policy.yml
 
 # Drive maps are Group Policy Preferences: no cmdlet writes them. The GPO gets a Drives.xml in
 # SYSVOL (item-level targeting by group SID), the Drive Maps client-side extension in
@@ -128,31 +108,7 @@
           if (Get-GPO -Name $n -ErrorAction SilentlyContinue) { Remove-GPO -Name $n; $Ansible.Changed = $true }
       }
 
-# A client gets its policy from a DC of its own site; a GPO changed on hq-dc01 reaches br-dc01 on
-# the next inter-site replication (site link: 15 min). The first logon test ran inside that
-# window and found no baseline on br-cl01. Replicate now and wait until every DC serves the same
-# GPO versions in AD and in SYSVOL.
 - name: Every DC serves the same GPO versions (replication converged)
-  ansible.windows.win_powershell:
-    parameters:
-      NamesJson: "{{ [gpo_drive_maps.name, gpo_workstation_baseline.name] | to_json }}"
-      DcsJson: "{{ groups['domain_controllers'] | map('regex_replace', '$', '.' ~ ad_domain) | list | to_json }}"
-    script: |
-      param([string]$NamesJson, [string]$DcsJson)
-      $Ansible.Changed = $false
-      repadmin /syncall /AdeP | Out-Null
-      $names = @($NamesJson | ConvertFrom-Json | ForEach-Object { $_ })
-      $dcs = @($DcsJson | ConvertFrom-Json | ForEach-Object { $_ })
-      $deadline = (Get-Date).AddMinutes(15)
-      while ($true) {
-          $views = foreach ($dc in $dcs) {
-              ($names | ForEach-Object {
-                  $g = Get-GPO -Name $_ -Server $dc -ErrorAction SilentlyContinue
-                  "$_=$($g.User.DSVersion)/$($g.User.SysvolVersion)/$($g.Computer.DSVersion)/$($g.Computer.SysvolVersion)"
-              }) -join ';'
-          }
-          $consistent = ($views | Select-Object -Unique).Count -eq 1 -and $views[0] -notmatch '=/'
-          if ($consistent) { break }
-          if ((Get-Date) -gt $deadline) { throw "GPO versions differ between DCs: $($views -join ' | ')" }
-          Start-Sleep -Seconds 20
-      }
+  ansible.builtin.include_tasks: converge.yml
+  vars:
+    gpo_baseline_converge_names: ["{{ gpo_drive_maps.name }}", "{{ gpo_workstation_baseline.name }}"]

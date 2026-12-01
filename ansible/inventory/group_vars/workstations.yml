@@ -1,5 +1,9 @@
 # Domain-joined clients: same double-hop reasoning as the DCs (group_vars/domain_controllers.yml) for
 # tasks that reach AD or other servers; after the join "CORP\Administrator" is the domain admin.
+# Connect as the DOMAIN Administrator too: Windows LAPS owns the password of the built-in local
+# Administrator (issue #33, docs/hardening/README.md). The domain_member role falls back to the
+# template's local account while a host is not joined yet.
+ansible_user: "{{ ad_netbios }}\\Administrator"
 ansible_become_method: runas
 ansible_become_user: "{{ ad_netbios }}\\Administrator" # the DOMAIN admin - plain "Administrator" is the local one
 ansible_become_password: "{{ lab_secrets.admin_password }}"

@@ -21,6 +21,6 @@ computer_values:
   - { key: 'HKLM:\Software\Policies\Microsoft\Windows\RemovableStorageDevices', name: Deny_All, value: 1 }
   - { key: 'HKLM:\Software\Policies\Microsoft\Windows\OOBE', name: DisablePrivacyExperience, value: 1 }
 
-password_policy: { MinPasswordLength: 12, ComplexityEnabled: "True", LockoutThreshold: 5 }
+password_policy: { MinPasswordLength: 14, ComplexityEnabled: "True", LockoutThreshold: 5 }
 lockout_user: u.locktest
 lockout_share: \\hq-fs01.corp.huylab.internal\IPC$ # the right-password logon from the client goes here

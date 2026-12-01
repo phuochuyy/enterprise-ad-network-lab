@@ -1,0 +1,22 @@
+# AD hardening (issue #33, docs/hardening/README.md, ADR-0007), on the forest root DC.
+# Each control is idempotent: a second run reports no change.
+- name: AD Recycle Bin
+  ansible.builtin.import_tasks: recycle_bin.yml
+
+- name: Tier 0 identities, Protected Users and the Tier 0 password policy
+  ansible.builtin.import_tasks: tier0.yml
+
+- name: Windows LAPS - schema, permissions and policy
+  ansible.builtin.import_tasks: laps.yml
+
+- name: Advanced audit policy
+  ansible.builtin.import_tasks: audit.yml
+
+- name: Every DC serves the same versions of the hardening GPOs
+  ansible.builtin.include_role:
+    name: gpo_baseline
+    tasks_from: converge
+  vars:
+    gpo_baseline_converge_names: ["{{ laps.gpo }}", "{{ laps.dc_gpo }}", "{{ gpo_audit.name }}"]
+# The Tier 0 deny rights on the lower tiers are written by role cis_baseline: one owner per user
+# right (cis_baseline_security).

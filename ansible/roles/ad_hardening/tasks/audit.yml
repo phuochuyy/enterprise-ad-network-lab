@@ -1,0 +1,37 @@
+# Advanced audit policy (audit.csv, Advanced Audit Policy CSE), "force subcategory settings" so
+# the legacy category settings of the Default Domain Controllers Policy cannot override it, and a
+# Security log big enough to hold the events (registry policy).
+- name: Advanced audit policy GPO
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ gpo_audit.name }}"
+      LinksJson: "{{ gpo_audit.links | map('regex_replace', '$', ',' ~ ad_domain_dn) | list | to_json }}"
+      SubcategoriesJson: "{{ gpo_audit.subcategories | to_json }}"
+      LogMaxKb: "{{ gpo_audit.security_log_max_kb }}"
+    script: "{{ ad_hardening_params }}\n{{ lookup('ansible.builtin.file', 'GpoTools.ps1') }}\n{{ ad_hardening_script }}"
+  vars:
+    ad_hardening_params: 'param([string]$Name, [string]$LinksJson, [string]$SubcategoriesJson, [int]$LogMaxKb)'
+    ad_hardening_script: |
+      $ErrorActionPreference = 'Stop'
+      $gpo = Get-LabGpo -Name $Name -Status UserSettingsDisabled
+      Set-LabGpoRegistryValue -Gpo $gpo -Key 'HKLM\Software\Policies\Microsoft\Windows\EventLog\Security' `
+          -ValueName MaxSize -Type DWord -Value $LogMaxKb
+      $inf = New-LabSecurityTemplate -PrivilegeRights @{} `
+          -RegistryValues @('MACHINE\System\CurrentControlSet\Control\Lsa\SCENoApplyLegacyAuditPolicy=4,1')
+      Set-LabGpoMachineFile -Gpo $gpo -RelPath 'Microsoft\Windows NT\SecEdit\GptTmpl.inf' -Content $inf `
+          -Encoding Unicode @LabCseSecurity
+      # Subcategory GUIDs from this DC (language-neutral in the file; names only label the rows).
+      $guids = @{}
+      auditpol /list /subcategory:* /v /r | ConvertFrom-Csv | ForEach-Object {
+          $guids[$_.'Category/Subcategory'.Trim()] = $_.GUID.ToLower()
+      }
+      $label = @{ 1 = 'Success'; 2 = 'Failure'; 3 = 'Success and Failure' }
+      $rows = foreach ($s in ($SubcategoriesJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          if (-not $guids.ContainsKey($s.name)) { throw "Unknown audit subcategory '$($s.name)'" }
+          ",System,Audit $($s.name),$($guids[$s.name]),$($label[[int]$s.value]),,$([int]$s.value)"
+      }
+      $csv = (@('Machine Name,Policy Target,Subcategory,Subcategory GUID,Inclusion Setting,Exclusion Setting,Setting Value') + $rows) -join "`r`n"
+      Set-LabGpoMachineFile -Gpo $gpo -RelPath 'Microsoft\Windows NT\Audit\audit.csv' -Content ($csv + "`r`n") `
+          -Encoding Ascii @LabCseAudit
+      Set-LabGpoLink -Gpo $gpo -Targets ($LinksJson | ConvertFrom-Json | ForEach-Object { $_ })
+      $Ansible.Changed = $script:LabChanged

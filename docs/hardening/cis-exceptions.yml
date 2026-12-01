@@ -1,0 +1,168 @@
+# Exception register for the CIS-aligned baseline (issue #33, docs/hardening/README.md).
+# Every CIS finding the lab does NOT meet is either open (remediation backlog, listed in the
+# report) or accepted here with the reason. The same register drives the remediation: an ID listed
+# here is never written by the CIS baseline GPOs (scripts/hardening/cis_baseline.py).
+#
+# IDs are those of the finding list of the host's OS (servers and the client use different
+# numbering). scope: all | servers (DCs and members) | dc | member | client
+tool_version: HardeningKitty v.0.9.4
+lists:
+  Servers: CIS Microsoft Windows Server 2022 Benchmark v4.0.0 (Member Server profile, plus the DC-only items)
+  Client: CIS Microsoft Windows 11 Enterprise Benchmark (24H2)
+
+exceptions:
+  - ids: [18.10.89.2.2, 18.10.90.1]
+    scope: servers
+    reason: >-
+      WinRM is the management channel of Ansible and of every test. Compensating controls: HTTPS
+      listener only (Basic, Digest and unencrypted traffic off, per the other CIS items), reachable
+      only from the admin host through the site firewalls (docs/architecture.md), and Tier 0
+      accounts are denied logon on lower tiers. CIS Level 2.
+  - ids: [18.10.89.2.2, 18.10.90.1, 5.36.1, 5.36.2]
+    scope: client
+    reason: >-
+      WinRM is the management channel of Ansible and of the client tests (same compensating
+      controls as on the servers). CIS Level 2.
+
+  - ids: [18.10.93.1.1, 18.10.93.2.1, 18.10.93.2.2]
+    scope: servers
+    reason: >-
+      Updates are installed by the ring-based patch pipeline with health gates and snapshots
+      (playbooks/patch.yml, #34): pilot, then the Branch DC, then HQ. A scheduled automatic
+      install would bypass the rings and reboot domain controllers unplanned.
+  - ids: [18.10.93.1.1, 18.10.93.2.1, 18.10.93.2.2, 18.10.93.2.3]
+    scope: client
+    reason: >-
+      Updates are installed by the ring-based patch pipeline (playbooks/patch.yml, #34; the
+      client is the pilot ring), not by a scheduled automatic install.
+
+  - ids: [18.5.1, 2.3.7.5, 2.3.7.6]
+    scope: client
+    reason: >-
+      The GPO logon test (scripts/gpo-logon-test.sh) proves the drive maps with real interactive
+      logons through AutoAdminLogon; it removes the stored password after every logon and checks
+      it is gone. A logon banner stops autologon, so the banner is set on the servers only.
+
+  - ids: [9.3.4, 9.3.5]
+    scope: all
+    reason: >-
+      The firewall rules of the hosts (WinRM HTTPS 5986 from the templates, the role rules) are
+      local rules. With local rules ignored on the Public profile, a host whose network is
+      misdetected as Public would drop its own management access. Firewall rules move to GPO
+      first; then this exception goes. The scan passes the check while the setting is absent;
+      this entry is what keeps the baseline GPOs from writing it.
+
+  - ids: [18.9.5.1, 18.9.5.2, 18.9.5.3, 18.9.5.4, 18.9.5.5, 18.9.5.7]
+    scope: servers
+    reason: >-
+      Virtualization-based security cannot run on the server VMs: Win32_DeviceGuard reports no
+      hypervisor support (AvailableSecurityProperties lacks 1, VirtualizationBasedSecurityStatus
+      0, measured 2026-12-01). The client has it and gets VBS, HVCI and Credential Guard.
+
+  - ids: [5.14.1, 5.14.2]
+    scope: client
+    reason: >-
+      Clients print: printers are deployed to them by GPO (#39). The other Point and Print and
+      spooler CIS items (driver installation by admins only, no inbound client connections) apply.
+
+  - ids: [18.10.87.2]
+    scope: all
+    reason: >-
+      PowerShell transcription (CIS Level 2) would write every automation session, including
+      secrets passed as script text, to disk in clear. Script block logging is on (18.10.87.1);
+      transcription waits for Protected Event Logging, which needs the PKI of #35.
+
+  - ids: [18.10.44.1, 18.10.44.2, 18.10.44.3, 18.10.44.4, 18.10.44.5, 18.10.44.6]
+    scope: client
+    reason: >-
+      Microsoft Defender Application Guard was removed from Windows 11 24H2; the client runs
+      26100 (24H2), so these policies have nothing to configure.
+
+
+  - ids: [2.3.1.3, 1.2.3]
+    scope: dc
+    reason: >-
+      On a DC the built-in Administrator is the domain's: the automation identity and break-glass
+      account (ADR-0007). Renaming it would rename the identity of Ansible and every test;
+      letting it lock out would let anyone with a bad password stop all automation. On members
+      and the client the local one is renamed and may lock out (CIS GPOs; LAPS follows the SID).
+
+  - ids: [2.3.10.8, 2.3.10.9]
+    scope: servers
+    reason: >-
+      Scanner false positive, checked by hand: the value holds exactly the recommended paths. The
+      check compares the multi-string value joined with spaces against the recommendation joined
+      with semicolons.
+  - ids: [2.3.10.7, 2.3.10.8]
+    scope: client
+    reason: >-
+      Scanner false positive, checked by hand: the value holds exactly the recommended paths. The
+      check compares the multi-string value joined with spaces against the recommendation joined
+      with semicolons.
+
+  - ids: [2.2.29.2]
+    scope: client
+    reason: >-
+      The Hyper-V form wants Virtual Machines alone. Removing NT SERVICE\ALL SERVICES and
+      RESTRICTED SERVICES\ALL RESTRICTED SERVICES stops the services that run as virtual
+      accounts (NT SERVICE\<name>) from starting.
+
+  - ids: [2.2.22, 2.2.23, 2.2.24, 2.2.25, 2.2.27]
+    scope: member
+    reason: >-
+      Stricter than CIS, not weaker: each deny right holds the CIS principals plus G-Tier0-Admins
+      (the Tier 0 logon restriction, ADR-0007). The check wants the CIS list exactly.
+  - ids: [2.2.16, 2.2.17, 2.2.18, 2.2.19, 2.2.20]
+    scope: client
+    reason: >-
+      Stricter than CIS, not weaker: each deny right holds the CIS principals plus G-Tier0-Admins
+      (the Tier 0 logon restriction, ADR-0007). The check wants the CIS list exactly.
+
+  - ids: [2.2.7]
+    scope: dc
+    reason: >-
+      Scanner false positive, checked by hand: the right holds exactly Administrators and
+      ENTERPRISE DOMAIN CONTROLLERS. The recommendation in the finding list ends with a stray ";".
+
+# Findings that do not apply to the host: a variant for a role or feature it does not have. They
+# are left out of the host's checks (not counted as passed or failed). Role markers of the server
+# list ("(DC)", "(Member)") are handled without an entry here.
+not_applicable:
+  - ids: [2.3.10.7]
+    scope: dc
+    reason: >-
+      The member-server form of "Named Pipes that can be accessed anonymously" (no anonymous pipe;
+      the list has no marker). A DC serves netlogon, samr and lsarpc to clients that have not
+      authenticated yet: it gets 2.3.10.6 (DC).
+  - ids: [2.2.8]
+    scope: dc
+    reason: >-
+      The member-server form of "Allow log on locally" (the list has no marker); DCs are checked
+      against 2.2.7 (DC only).
+  - ids: [2.2.38.2]
+    scope: servers
+    reason: The "DC and Exchange" variant; there is no Exchange in the lab (2.2.38.1 applies).
+  - ids: [2.2.19.2]
+    scope: member
+    reason: >-
+      The Hyper-V variant; hq-fs01 has no Hyper-V role. The member GPO leaves this right at the
+      Windows default, so the Hyper-V nodes of hyperv-ha-dr-lab (same OU) keep Virtual Machines in it.
+  - ids: [18.9.39.1]
+    scope: member
+    reason: Domain controller setting (ROCA-vulnerable Windows Hello for Business keys); the list has no marker.
+  - ids: [5.1.2, 5.2.2]
+    scope: servers
+    reason: >-
+      The Print Spooler is not installed on the Server Core hosts (no such service, measured);
+      the registry items 5.1.1 / 5.2.1 keep it disabled if it ever appears.
+  - ids: [2.2.14.1, 2.2.29.1, 2.2.29.3]
+    scope: client
+    reason: >-
+      Variants for a host without Hyper-V (2.2.14.1, 2.2.29.1) and with Application Guard
+      (2.2.29.3, removed in 24H2). br-cl01 runs Hyper-V (vmms, measured), so 2.2.14.2 and
+      2.2.29.2 apply.
+  - ids: [5.3.2]
+    scope: client
+    reason: >-
+      Computer Browser was removed with SMB1: no Browser service key exists (measured). The list
+      itself flags the check as a false positive on the "bowser" driver.

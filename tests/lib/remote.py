@@ -26,11 +26,12 @@ def secrets() -> dict:
 
 
 class Win:
-    """PowerShell on a Windows host as the (domain) Administrator, WinRM HTTPS + NTLM."""
+    """PowerShell on a Windows host as the domain Administrator, WinRM HTTPS + NTLM. Every Windows host of
+    this repo is domain-joined, and Windows LAPS owns the local Administrator of the members (#33)."""
 
     def __init__(self, name: str, ip: str):
         self.name, self.ip = name, ip
-        self.session = winrm.Session(f"https://{ip}:5986/wsman", auth=("Administrator", secrets()["admin_password"]),
+        self.session = winrm.Session(f"https://{ip}:5986/wsman", auth=("CORP\\Administrator", secrets()["admin_password"]),
                                      transport="ntlm", server_cert_validation="ignore",
                                      operation_timeout_sec=120, read_timeout_sec=150)
 
