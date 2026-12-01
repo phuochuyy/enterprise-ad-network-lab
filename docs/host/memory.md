@@ -27,16 +27,18 @@ allocated 29696 MB (1.25x RAM), floor 29696 MB, budget 25853 MB, headroom -3843 
 REFUSED: the floor exceeds the memory budget by 3843 MB (docs/host/memory.md)
 ```
 
-That output was measured before ballooning was enabled. With the floors below, the same 12 VMs
-have a floor of 26112 MB, still 259 MB over budget. Right-sizing closes the gap: it uses peak
-commit measured inside the guests during the release checks, not guesses.
+That output was measured before ballooning was enabled. The floors below brought it to 26112 MB,
+still 259 MB over budget. Right-sizing then closed the gap from measurements, not guesses:
+hq-dc01 went from 2560 to 2048 MB, the same as br-dc01, with a measured commit of about 1.4 GB.
+All 12 VMs now have a floor of **25600 MB** (allocated 29184 MB, 1.23x RAM) and fit, with
+253 MB to spare.
 
 ## Who balloons
 
 | VM | RAM | Floor | Why |
 | --- | --- | --- | --- |
 | hq-fw01, br-fw01 | 1024 | 1024 (off) | Tier 0 network path; FreeBSD balloon support is not worth the risk |
-| hq-dc01, br-dc01 | 2560 / 2048 | off | Tier 0; LSASS and the DIT cache should stay in RAM |
+| hq-dc01, br-dc01 | 2048 each | off | Tier 0; LSASS and the DIT cache should stay in RAM. Equal, so either DC can carry the domain alone |
 | hq-fs01 | 2048 | 1536 | Member server; 1024 was measured too low (see below) |
 | hq-lnx01 | 1024 | 512 | Ubuntu member server, idles at about 300 MB |
 | br-cl01 | 3072 | 2048 | Windows 11 client: logon tests page heavily below 2 GB |
@@ -71,7 +73,7 @@ budget.
 | Command | Use |
 | --- | --- |
 | `budget` | The numbers above, from the live host |
-| `preflight --want IDS [--managed IDS]` | Called by `lab-profile.sh` before a switch. Exit 2 refuses it |
+| `preflight --want IDS [--managed IDS] [--extra-mb N]` | Called by `lab-profile.sh` before a switch, and by `test-all.sh` with its 3.5 GB of probes. Exit 2 refuses |
 | `watch --out run.jsonl` | One sample every 10 s: MemAvailable, swap, zram, KSM, PSI, swap in/out, and each VM's balloon and RSS |
 | `report run.jsonl` | Markdown summary. Exit 1 if peak swap > 50% or PSI full avg10 >= 10% |
 | `pressure` | `none` or `present`; tests that measure timings record it next to the RTO |
