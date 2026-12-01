@@ -5,6 +5,18 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ## [Unreleased]
 
+### Added
+
+- Memory overcommit by design (#32, ADR-0006, `docs/host/memory.md`):
+  - A budget of RAM minus 2 GB plus 50% of disk swap.
+  - `scripts/host/lab-mem.py` (`budget`, `preflight`, `watch`, `report`, `pressure`), with unit tests in CI (`python-unit`).
+  - Host config templates for ksmtuned, zram and sysctl.
+- Ballooning floors for the non-Tier-0 VMs: hq-fs01 1536 MB, hq-lnx01 512 MB, br-cl01 2048 MB.
+
+### Changed
+
+- Module `pve-vm`: `started` applies at creation only (`ignore_changes`), so an apply never starts VMs that a RAM profile stopped.
+
 ## [1.0.0] - 2026-11-29
 
 First release: the two-site lab complete (milestones M0 to M3), every area proven by an automated test or drill against the live lab.

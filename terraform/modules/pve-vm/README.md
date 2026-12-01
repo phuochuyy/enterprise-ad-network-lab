@@ -54,7 +54,7 @@ module "hq_fw01" {
 | `template_vm_id` | number | `null` | Template to full-clone |
 | `iso_file_id` | string | `null` | Installer ISO |
 | `cpu_cores` / `cpu_type` | number / string | `2` / `host` | `host` enables nested virtualization |
-| `memory_mb` / `memory_min_mb` | number | `2048` / `0` | `0` = no ballooning |
+| `memory_mb` / `memory_min_mb` | number | `2048` / `0` | `0` = no ballooning; otherwise the balloon floor, where the VM sits whenever the host is above 80% RAM (ADR-0006). Changing it reboots the VM |
 | `os_type` | string | `l26` | `l26`, `win10`, `win11`, `other` |
 | `bios` | string | `ovmf` | `ovmf` or `seabios` |
 | `tpm` | bool | `false` | TPM 2.0 |
@@ -62,7 +62,7 @@ module "hq_fw01" {
 | `datastore_id` | string | `local-lvm` | Disks, EFI, TPM |
 | `cloud_init` | object | `null` | `type` (`nocloud` / `configdrive2` for Windows), `ipv4_cidr` (or `dhcp`), `gateway`, `dns_servers`, `dns_domain`, `username` (omit = no user), `ssh_keys` |
 | `tags`, `description`, `node_name` | | | Metadata / placement |
-| `started`, `on_boot`, `startup_order`, `agent_enabled` | | | Lifecycle |
+| `started`, `on_boot`, `startup_order`, `agent_enabled` | | | Lifecycle. `started` applies at creation only: later power state belongs to the RAM profiles (ADR-0006) |
 
 ## Outputs
 

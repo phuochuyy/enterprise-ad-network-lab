@@ -5,7 +5,7 @@ locals {
   workstations = {
     br-cl01 = {
       vm_id     = 231, trunk = "vmbr20", vlan = 130, mac = "BC:24:11:00:02:31",
-      memory_mb = 3072, site = "site-br", profile = "lab-branch"
+      memory_mb = 3072, memory_min_mb = 2048, site = "site-br", profile = "lab-branch"
     }
   }
 }
@@ -22,6 +22,7 @@ module "workstation" {
   tpm            = true
   cpu_cores      = 2
   memory_mb      = each.value.memory_mb
+  memory_min_mb  = each.value.memory_min_mb # ballooning floor (ADR-0006)
   disks          = [{ interface = "scsi0", size_gb = 64 }]
   tags           = [each.value.site, each.value.profile, "workstation"]
 
