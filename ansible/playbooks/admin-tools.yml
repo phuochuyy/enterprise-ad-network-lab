@@ -1,0 +1,70 @@
+# Admin tools on the admin workstation (GUI walkthroughs, docs/demo/): RSAT and the Hyper-V
+# management tools on br-cl01, so the lab is administered with the consoles a sysadmin uses
+# (ADUC, GPMC, DNS, DHCP, Failover Cluster Manager, Hyper-V Manager, Server Manager).
+# In production Tier 0 is administered from a dedicated privileged access workstation (PAW);
+# the lab uses its one Windows client for both roles, a documented shortcut.
+# Run: scripts/ansible.sh playbooks/admin-tools.yml
+- name: Admin tools on the workstation
+  hosts: br-cl01
+  gather_facts: false
+  # DISM fails with a COMException when Add-WindowsCapability runs in a WinRM network logon; as
+  # SYSTEM (runas through the become plugin) it downloads and installs the features normally.
+  become: true
+  become_method: ansible.builtin.runas
+  become_user: SYSTEM
+  vars:
+    admin_tools_capabilities:
+      - Rsat.ActiveDirectory.DS-LDS.Tools~~~~0.0.1.0
+      - Rsat.GroupPolicy.Management.Tools~~~~0.0.1.0
+      - Rsat.Dns.Tools~~~~0.0.1.0
+      - Rsat.DHCP.Tools~~~~0.0.1.0
+      - Rsat.FailoverCluster.Management.Tools~~~~0.0.1.0
+      - Rsat.FileServices.Tools~~~~0.0.1.0
+      - Rsat.ServerManager.Tools~~~~0.0.1.0
+  tasks:
+    - name: RSAT features on demand (downloaded from Windows Update)
+      ansible.windows.win_powershell:
+        parameters:
+          NamesJson: "{{ admin_tools_capabilities | to_json }}"
+        script: |
+          param([string]$NamesJson)
+          $ErrorActionPreference = 'Stop'
+          $ProgressPreference = 'SilentlyContinue'
+          $Ansible.Changed = $false
+          foreach ($c in @($NamesJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+              if ((Get-WindowsCapability -Online -Name $c).State -ne 'Installed') {
+                  Add-WindowsCapability -Online -Name $c | Out-Null
+                  $Ansible.Changed = $true
+              }
+          }
+
+    - name: Hyper-V management tools (Hyper-V Manager and the PowerShell module)
+      ansible.windows.win_optional_feature:
+        name: Microsoft-Hyper-V-Tools-All
+        include_parent: true
+        state: present
+      register: admin_tools_hyperv
+
+    - name: Reboot if the feature asks for it
+      ansible.windows.win_reboot:
+      when: admin_tools_hyperv.reboot_required
+
+    - name: Every tool is installed
+      ansible.windows.win_powershell:
+        parameters:
+          NamesJson: "{{ admin_tools_capabilities | to_json }}"
+        script: |
+          param([string]$NamesJson)
+          $Ansible.Changed = $false
+          $missing = @($NamesJson | ConvertFrom-Json | ForEach-Object { $_ } |
+              Where-Object { (Get-WindowsCapability -Online -Name $_).State -ne 'Installed' })
+          if ((Get-WindowsOptionalFeature -Online -FeatureName Microsoft-Hyper-V-Management-Clients).State -ne 'Enabled') {
+              $missing += 'Microsoft-Hyper-V-Management-Clients'
+          }
+          if ($missing) { throw "not installed: $($missing -join ', ')" }
+          @(Get-Command -Module ActiveDirectory, GroupPolicy, DhcpServer, DnsServer, FailoverClusters, Hyper-V).Count
+      register: admin_tools_check
+
+    - name: Report
+      ansible.builtin.debug:
+        msg: "RSAT + Hyper-V tools installed; {{ admin_tools_check.output[0] }} admin cmdlets available"

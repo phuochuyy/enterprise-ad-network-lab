@@ -7,6 +7,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Admin workstation `playbooks/admin-tools.yml`: RSAT and the Hyper-V tools on br-cl01, run as SYSTEM because DISM fails in a WinRM logon. Walkthrough: `docs/demo/ad-and-network.md`.
 - Ring-based patch pipeline (#34, `docs/patching/`):
   - rings pilot -> branch DC -> HQ;
   - health gates on every DC for every host;
