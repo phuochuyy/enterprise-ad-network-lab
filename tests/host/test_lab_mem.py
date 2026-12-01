@@ -69,6 +69,10 @@ class Budget(unittest.TestCase):
         over = lm.plan(want, {999: {"name": "x", "memory": 4096}}, bud)
         self.assertFalse(over["fits"])
         self.assertEqual(over["headroom_mb"], 5000 - 2048 - 4096)
+        # Test probes that do not exist yet count at full size.
+        probes = lm.plan(want, {}, bud, extra_mb=3584)
+        self.assertEqual(probes["floor_mb"], 2048 + 3584)
+        self.assertFalse(probes["fits"])
 
 
 class Summary(unittest.TestCase):

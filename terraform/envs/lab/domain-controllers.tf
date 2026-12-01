@@ -1,9 +1,11 @@
 # Domain controllers (issue #7), cloned from tpl-ws2022-core (9001). cloudbase-init applies the
 # hostname and static IP from the configdrive2 drive; Ansible (playbooks/ad.yml) promotes them.
 # DNS starts on the site firewall (Unbound) and is switched to the DCs once AD DNS exists.
+# Both DCs get the same fixed RAM (no ballooning: Tier 0, ADR-0006). Each must carry the whole
+# domain when the other is down. Measured commit was about 1.4 GB, including the Veeam agent.
 locals {
   domain_controllers = {
-    hq-dc01 = { vm_id = 201, trunk = "vmbr10", vlan = 20, ip = "172.16.20.11", gateway = "172.16.20.1", memory_mb = 2560, site = "site-hq", profile = "lab-core" }
+    hq-dc01 = { vm_id = 201, trunk = "vmbr10", vlan = 20, ip = "172.16.20.11", gateway = "172.16.20.1", memory_mb = 2048, site = "site-hq", profile = "lab-core" }
     br-dc01 = { vm_id = 202, trunk = "vmbr20", vlan = 120, ip = "172.17.20.11", gateway = "172.17.20.1", memory_mb = 2048, site = "site-br", profile = "lab-branch" }
   }
 }

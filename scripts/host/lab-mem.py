@@ -5,8 +5,9 @@ The lab deliberately runs more guest RAM than the host has. This tool makes that
 measurable. It only READS: /proc on the host and the Proxmox API (Terraform token).
 
   budget                       print the host's guest-memory budget
-  preflight --want "IDS" [--managed "IDS"]
-                               would these VMs fit? (exit 2 = over budget; nothing is started)
+  preflight --want "IDS" [--managed "IDS"] [--extra-mb N]
+                               would these VMs (plus N MB of VMs a test will create) fit?
+                               (exit 2 = over budget; nothing is started)
   watch --out FILE [--interval S]
                                append one JSON sample per interval until SIGINT/SIGTERM
   report FILE [--title T]      markdown summary of a watch file (exit 1 = guardrail breached)
@@ -94,13 +95,17 @@ def vm_floor_mb(cfg: dict) -> int:
     return balloon if 0 < balloon < memory else memory
 
 
-def plan(want: dict[int, dict], others: dict[int, dict], bud: dict) -> dict:
-    """want/others: {vmid: config}. others = running VMs the profile switch will not stop."""
+def plan(want: dict[int, dict], others: dict[int, dict], bud: dict, extra_mb: int = 0) -> dict:
+    """want/others: {vmid: config}. others = running VMs the profile switch will not stop.
+    extra_mb: VMs that do not exist yet (test probes), counted at full size."""
     rows = []
     for group, vms in (("profile", want), ("other running", others)):
         for vmid, cfg in sorted(vms.items()):
             rows.append({"vmid": vmid, "name": cfg.get("name", "?"), "group": group,
                          "memory_mb": int(cfg.get("memory", 512)), "floor_mb": vm_floor_mb(cfg)})
+    if extra_mb:
+        rows.append({"vmid": 0, "name": "(to create)", "group": "extra",
+                     "memory_mb": extra_mb, "floor_mb": extra_mb})
     alloc = sum(r["memory_mb"] for r in rows)
     floor = sum(r["floor_mb"] for r in rows)
     return {"rows": rows, "alloc_mb": alloc, "floor_mb": floor, "budget_mb": bud["budget_mb"],
@@ -221,7 +226,7 @@ def cmd_preflight(args) -> int:
     running = {vm["vmid"] for vm in api("qemu") if vm.get("status") == "running"}
     want = {i: api(f"qemu/{i}/config") for i in want_ids if _exists(i)}
     others = {i: api(f"qemu/{i}/config") for i in running - managed}
-    p = plan(want, others, host_budget())
+    p = plan(want, others, host_budget(), args.extra_mb)
     for r in p["rows"]:
         print(f"  {r['vmid']:>5} {r['name']:<12} {r['group']:<13} "
               f"{r['memory_mb']:>6} MB  floor {r['floor_mb']:>6} MB")
@@ -314,6 +319,7 @@ def main(argv: list[str] | None = None) -> int:
     p = sub.add_parser("preflight")
     p.add_argument("--want", required=True, help="VMIDs that will run (space separated)")
     p.add_argument("--managed", default="", help="VMIDs the caller stops if not wanted")
+    p.add_argument("--extra-mb", type=int, default=0, help="RAM of VMs the caller will create")
     p.set_defaults(fn=cmd_preflight)
     p = sub.add_parser("watch")
     p.add_argument("--out", required=True)
