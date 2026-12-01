@@ -35,10 +35,26 @@ opnsense_rules:
   - { iface: WG, proto: UDP, src: HQ_DCS, dst: self, port: "67", descr: DHCP replies from the HQ DC to the relay }
   - { iface: WG, proto: UDP, src: HQ_NETS, dst: BR_DCS, port: "67", descr: DHCP requests relayed by hq-fw01 to the Branch DC }
   - { iface: WG, proto: TCP, src: HQ_DCS, dst: BR_DCS, port: PORTS_DHCP_FAILOVER, descr: DHCP failover HQ DC to Branch DC }
+  - { iface: WG, proto: TCP, src: HQ_BACKUP_HOSTS, dst: BR_BACKUP_REPO, port: PORTS_VEEAM_REPO, descr: Off-site backup copy from HQ to br-bkr01 }
   - { iface: WG, proto: TCP, src: HQ_MGMT_NET, dst: "SERVERS:net", port: PORTS_MGMT, descr: HQ Mgmt to Branch servers }
   - { iface: WG, proto: TCP, src: VPN_RA_POOL, dst: "SERVERS:net", port: PORTS_MGMT, descr: VPN admins to Branch servers }
   - { iface: WG, proto: ICMP, src: HQ_MGMT_NET, dst: BR_NETS, descr: HQ Mgmt ping Branch }
   - { iface: WG, proto: ICMP, src: VPN_RA_POOL, dst: BR_NETS, descr: VPN admins ping Branch }
+
+# --- Traffic shaper: the off-site backup copy may not fill the WAN (hyperv-ha-dr-lab #25) -------
+# A dummynet pipe on the Servers VLAN, outbound to br-bkr01, for traffic from HQ's backup hosts only:
+# AD replication and users through the same tunnel are not shaped. Veeam throttles itself below
+# this (a network traffic rule at 150 Mbit/s); the firewall is the backstop.
+opnsense_shaper_pipes:
+  - { name: offsite-backup, number: 10000, bandwidth: 200, metric: Mbit }
+opnsense_shaper_rules:
+  - pipe: offsite-backup
+    sequence: 1
+    iface: SERVERS
+    direction: out
+    src: [172.16.20.51/32, 172.16.20.52/32] # hq-bkp01, hq-bkr01
+    dst: [172.17.20.52/32] # br-bkr01
+    descr: Off-site backup copy into br-bkr01
 
 # --- WireGuard: site-to-site to HQ (wg0) -------------------------------------------------------
 opnsense_wg_instances:

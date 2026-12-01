@@ -7,6 +7,10 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Off-site backup path for the companion repo (hyperv-ha-dr-lab #25):
+  - firewall rules let only hq-bkp01 and hq-bkr01 reach br-bkr01 (172.17.20.52) on the Veeam ports 6160, 6162 and 2500-3300, through the tunnel;
+  - an OPNsense traffic shaper pipe on br-fw01 caps that traffic at 200 Mbit/s and leaves AD replication and users unshaped. The role now renders `TrafficShaper` and asserts the pipe is in force;
+  - `fw-policy-test` grows to 66 cases, with stand-in probes at the real addresses: 4 allowed, 4 denied.
 - AD hardening and compliance (#33, ADR-0007, `docs/hardening/`):
   - `playbooks/hardening.yml`, idempotent:
     - AD Recycle Bin;
