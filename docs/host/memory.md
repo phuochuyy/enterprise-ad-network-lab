@@ -8,13 +8,15 @@ The decision record is [ADR-0006](../adr/0006-memory-overcommit.md).
 ## Budget
 
 ```text
-guest budget = MemTotal - host reserve + 50% of disk swap
-             = 23806    - 2048         + 4095            = 25853 MB
+guest budget = MemTotal - host reserve + 50% of disk swap + zram credit
+             = 23806    - 2048         + 4095            + 2047        = 27900 MB
+zram credit  = zram size x (1 - 1/2.0)   (2.0 = conservative ratio; 2.8 measured, ADR-0006)
 ```
 
 - The **host reserve** (2 GB) is for the Proxmox daemons, the desktop and the admin tools.
 - **Disk swap counts only half.** The other half is headroom for the unexpected.
-- **KSM and zram are bonuses.** They are measured on every run but not budgeted, because their
+- **zram counts at a conservative ratio.** The A/B test measured 2.8:1, and the budget assumes 2:1.
+- **KSM is a bonus.** It is measured on every run but not budgeted (6.7-8 GB measured), because its
   savings depend on what the guests are doing.
 
 A VM's **floor** is the least the host can squeeze it to: its ballooning minimum, or all of its
@@ -30,8 +32,10 @@ REFUSED: the floor exceeds the memory budget by 3843 MB (docs/host/memory.md)
 That output was measured before ballooning was enabled. The floors below brought it to 26112 MB,
 still 259 MB over budget. Right-sizing then closed the gap from measurements, not guesses:
 hq-dc01 went from 2560 to 2048 MB, the same as br-dc01, with a measured commit of about 1.4 GB.
-All 12 VMs now have a floor of **25600 MB** (allocated 29184 MB, 1.23x RAM) and fit, with
-253 MB to spare.
+All 12 VMs then had a floor of 25600 MB. Since the A/B test, hq-bkp01 keeps all of its RAM, which
+puts the floor at **26624 MB** (allocated 29184 MB, 1.23x RAM). With the zram credit, the budget is
+27900 MB, so all 12 VMs fit with 1276 MB to spare. Under that profile the measured peak disk swap
+was 30.3%.
 
 ## Who balloons
 

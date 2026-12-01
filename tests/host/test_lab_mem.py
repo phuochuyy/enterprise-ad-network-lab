@@ -45,12 +45,16 @@ class Parsing(unittest.TestCase):
 
 
 class Budget(unittest.TestCase):
-    def test_budget_counts_half_of_disk_swap_only(self):
+    def test_budget_half_of_disk_swap_plus_zram_credit(self):
         b = lm.budget(lm.parse_meminfo(MEMINFO), lm.parse_swaps(SWAPS), 2048, 0.5)
         # 23806 MB RAM - 2048 reserve + 50% of the 8191 MB disk swap; zram is not budgeted
         self.assertEqual(b["mem_total_mb"], 23806)
         self.assertEqual(b["disk_swap_mb"], 8191)
-        self.assertEqual(b["budget_mb"], 23806 - 2048 + 4095)
+        # zram (4095 MB) adds what compression gains at a 2.0 ratio: half of its size
+        self.assertEqual(b["zram_credit_mb"], 2047)
+        self.assertEqual(b["budget_mb"], 23806 - 2048 + 4095 + 2047)
+        no_zram = lm.budget(lm.parse_meminfo(MEMINFO), lm.parse_swaps(SWAPS)[:1], 2048, 0.5)
+        self.assertEqual(no_zram["budget_mb"], 23806 - 2048 + 4095)
 
     def test_floor(self):
         self.assertEqual(lm.vm_floor_mb({"memory": "2048", "balloon": "0"}), 2048)  # off

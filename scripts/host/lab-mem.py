@@ -14,8 +14,10 @@ measurable. It only READS: /proc on the host and the Proxmox API (Terraform toke
   pressure                     is the host under memory pressure right now? (JSON, for tests
                                that measure timings: an RTO measured while swapping is not valid)
 
-Budget = MemTotal - host reserve + swap_fraction x disk swap. zram and KSM are bonuses that are
-measured, not budgeted: zram swap lives in RAM, and KSM savings vary with the guest mix.
+Budget = MemTotal - host reserve + swap_fraction x disk swap + zram credit. The zram credit is
+what compression gains: zram size x (1 - 1/ZRAM_RATIO), with a conservative ratio of 2.0 where the
+A/B run measured 2.8. KSM stays a bonus, measured but not budgeted: its savings vary with the
+guest mix.
 A VM's floor is its ballooning minimum (`balloon`), or all of `memory` when ballooning is off.
 """
 from __future__ import annotations
@@ -34,6 +36,7 @@ API = "https://127.0.0.1:8006/api2/json/nodes/pve"
 TOKEN_FILE = os.path.expanduser(os.environ.get("TOKEN_FILE", "~/.config/pve/terraform-token.json"))
 HOST_RESERVE_MB = int(os.environ.get("LAB_MEM_RESERVE_MB", "2048"))  # PVE daemons, desktop, tools
 SWAP_FRACTION = float(os.environ.get("LAB_MEM_SWAP_FRACTION", "0.5"))  # most swap a run may use
+ZRAM_RATIO = float(os.environ.get("LAB_MEM_ZRAM_RATIO", "2.0"))  # conservative: 2.8 measured (ADR-0006)
 PSI_FULL_LIMIT = 10.0  # % of time all tasks stalled on memory (avg10) that fails a run
 PRESSURE_PSI_SOME = 2.0  # avg60 % above which timings are flagged as measured under pressure
 PRESSURE_SWAPIN = 100  # pages/s swapped in above which timings are flagged
@@ -77,13 +80,16 @@ def parse_vmstat(text: str, keys=("pswpin", "pswpout")) -> dict[str, int]:
 
 
 def budget(meminfo: dict[str, int], swaps: list[dict], reserve_mb: int = HOST_RESERVE_MB,
-           swap_fraction: float = SWAP_FRACTION) -> dict:
+           swap_fraction: float = SWAP_FRACTION, zram_ratio: float = ZRAM_RATIO) -> dict:
     total_mb = meminfo["MemTotal"] // 1024
     disk_swap_mb = sum(s["size_kb"] for s in swaps if not s["zram"]) // 1024
     allowed_swap_mb = int(disk_swap_mb * swap_fraction)
+    zram_mb = sum(s["size_kb"] for s in swaps if s["zram"]) // 1024
+    zram_credit_mb = int(zram_mb * (1 - 1 / zram_ratio)) if zram_ratio > 1 else 0
     return {"mem_total_mb": total_mb, "reserve_mb": reserve_mb, "disk_swap_mb": disk_swap_mb,
             "swap_fraction": swap_fraction, "allowed_swap_mb": allowed_swap_mb,
-            "budget_mb": total_mb - reserve_mb + allowed_swap_mb}
+            "zram_mb": zram_mb, "zram_credit_mb": zram_credit_mb,
+            "budget_mb": total_mb - reserve_mb + allowed_swap_mb + zram_credit_mb}
 
 
 def vm_floor_mb(cfg: dict) -> int:
