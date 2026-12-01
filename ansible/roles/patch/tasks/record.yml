@@ -1,0 +1,14 @@
+# One JSON file per host and run, written as soon as the host is done (ok or failed): the report
+# and the gate test read them, and they survive an aborted rollout.
+- name: Write the host's record
+  delegate_to: localhost
+  ansible.builtin.copy:
+    dest: "{{ playbook_dir }}/../build/patching/{{ patch_run_id }}/{{ inventory_hostname }}.json"
+    mode: "0644"
+    content: >-
+      {{ {'host': inventory_hostname, 'ring': patch_ring | default(''), 'status': patch_status,
+          'error': patch_error, 'dry_run': patch_dry_run | bool, 'run_id': patch_run_id,
+          'dc': patch_is_dc | default(false), 'snapshot': patch_snapshot | default(''),
+          'before': patch_before | default({}), 'after': patch_after | default({}),
+          'installed': patch_installed | default([]),
+          'duration_s': (lookup('ansible.builtin.pipe', 'date +%s') | int) - (patch_t0 | default(0) | int)} | to_nice_json }}

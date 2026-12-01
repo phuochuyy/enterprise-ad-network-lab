@@ -1,0 +1,44 @@
+# A Proxmox snapshot before patching, for a fast rollback of a member server or client. The guest
+# agent freezes the file systems while it is taken. Never for a DC: reverting a DC to a snapshot
+# is a USN rollback (docs/patching/README.md). Removed by the playbook once the rollout succeeded.
+- name: Snapshot before patching
+  delegate_to: localhost
+  no_log: true # the request carries the API token
+  vars:
+    pve_tok: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'HOME') + '/.config/pve/terraform-token.json') | from_json }}"
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:8006/api2/json/nodes/pve/qemu/{{ pve_vmid }}/snapshot"
+    method: POST
+    headers:
+      Authorization: "PVEAPIToken={{ pve_tok['full-tokenid'] }}={{ pve_tok['value'] }}"
+    body_format: form-urlencoded
+    body:
+      snapname: "{{ patch_snapshot_prefix }}-{{ patch_run_id | replace('-', '') }}"
+      description: "Before patch run {{ patch_run_id }} (playbooks/patch.yml)"
+    validate_certs: false
+  register: patch_snap
+
+- name: Wait for the snapshot task
+  delegate_to: localhost
+  no_log: true
+  vars:
+    pve_tok: "{{ lookup('ansible.builtin.file', lookup('ansible.builtin.env', 'HOME') + '/.config/pve/terraform-token.json') | from_json }}"
+  ansible.builtin.uri:
+    url: "https://127.0.0.1:8006/api2/json/nodes/pve/tasks/{{ patch_snap.json.data | urlencode }}/status"
+    headers:
+      Authorization: "PVEAPIToken={{ pve_tok['full-tokenid'] }}={{ pve_tok['value'] }}"
+    validate_certs: false
+  register: patch_snap_task
+  until: patch_snap_task.json.data.status == 'stopped'
+  retries: 60
+  delay: 5
+
+- name: The snapshot exists
+  ansible.builtin.assert:
+    that: patch_snap_task.json.data.exitstatus == 'OK'
+    fail_msg: "snapshot task ended with {{ patch_snap_task.json.data.exitstatus }}"
+    quiet: true
+
+- name: Remember the snapshot
+  ansible.builtin.set_fact:
+    patch_snapshot: "{{ patch_snapshot_prefix }}-{{ patch_run_id | replace('-', '') }}"

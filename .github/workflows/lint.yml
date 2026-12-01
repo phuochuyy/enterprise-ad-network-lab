@@ -64,6 +64,7 @@ jobs:
 
       # Pure logic only (budget, floors, guardrail verdicts): no lab, no API.
       - run: python -m unittest discover -s tests/host -v
+      - run: python -m unittest discover -s tests/patching -v
 
   packer-validate:
     name: packer-validate

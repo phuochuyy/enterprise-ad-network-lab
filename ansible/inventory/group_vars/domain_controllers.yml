@@ -106,3 +106,6 @@ gpo_workstation_baseline:
     - { key: 'HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System', name: EnableFirstLogonAnimation, value: 0, why: No first-logon animation }
 # Earlier GPO names that must not linger.
 gpo_retired: [CORP-C-RemovableStorageDeny]
+
+# Services the patch gates require running before and after patching (playbooks/patch.yml).
+health_services: [NTDS, DNS, Netlogon, Kdc, DHCPServer, W32Time]

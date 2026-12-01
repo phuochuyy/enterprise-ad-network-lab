@@ -43,6 +43,20 @@ all:
               # Same MAC as terraform/envs/lab/workstations.tf (fixed, so the reservation exists
               # before the VM's first boot).
               dhcp_reservation: { scope: 172.17.30.0, ip: 172.17.30.120, mac: "BC-24-11-00-02-31" }
+    # Patch rings (playbooks/patch.yml, docs/patching/README.md): patched in this order, one
+    # host at a time, each host gated by health checks before and after. A failure stops the
+    # rollout before the next host. The DCs are never in the same ring.
+    patch_ring_1_pilot:
+      hosts:
+        hq-lnx01:
+        br-cl01:
+    patch_ring_2_branch:
+      hosts:
+        br-dc01:
+    patch_ring_3_hq:
+      hosts:
+        hq-fs01:
+        hq-dc01:
     linux_servers:
       hosts:
         hq-lnx01:

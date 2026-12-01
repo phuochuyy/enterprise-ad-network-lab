@@ -3,3 +3,6 @@
 ansible_become_method: runas
 ansible_become_user: "{{ ad_netbios }}\\Administrator" # the DOMAIN admin - plain "Administrator" is the local one
 ansible_become_password: "{{ lab_secrets.admin_password }}"
+
+# Services the patch gates require running before and after patching (playbooks/patch.yml).
+health_services: [Dhcp, LanmanWorkstation]
