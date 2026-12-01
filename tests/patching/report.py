@@ -28,6 +28,8 @@ def render(run_dir: pathlib.Path) -> str:
     out.append("")
     if dry:
         out += ["**Dry run**: gates and orchestration only, nothing was installed.", ""]
+    if not recs:
+        return "\n".join(out + ["Result: **NOT RUN**: no host record - the rollout stopped before the first host.", ""])
     done = "went through the rollout (nothing installed)" if dry else "patched"
     verdict = "**FAILED**: the rollout stopped at " + ", ".join(r["host"] for r in failed) if failed \
         else f"**OK**: {len(recs)} hosts {done}, every gate passed"

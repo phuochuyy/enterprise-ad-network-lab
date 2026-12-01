@@ -63,6 +63,9 @@ class Report(Tmp):
         self.assertLess(md.index("| hq-fs01"), md.index("| hq-dc01"))
         self.assertIn("went through the rollout (nothing installed)", md)
 
+    def test_no_record_is_not_ok(self):
+        self.assertIn("**NOT RUN**", report.render(self.dir))
+
     def test_failed(self):
         self.put(rec("br-dc01", "patch_ring_2_branch", status="failed", error="gate: replication"))
         self.assertIn("**FAILED**: the rollout stopped at br-dc01", report.render(self.dir))
