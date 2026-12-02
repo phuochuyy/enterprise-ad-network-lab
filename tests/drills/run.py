@@ -276,13 +276,20 @@ def printer_offline(d: Drill) -> None:
                  f"in {secs:.0f} s" if secs is not None else "nothing in 2 min")
         # Runbook: a job nobody wants any more is cancelled, not left to print when the printer returns.
         first = jobs[0].split("=")[0] if jobs else "0"
+        second = jobs[1].split("=")[0] if len(jobs) > 1 else "0"
         fs.ps(f"Remove-PrintJob -PrinterName {q} -ID {first}")
         left = queued(q)
-        d.record(len(left) == 1, "during", f"runbook: stale job {first} cancelled (Remove-PrintJob)", ", ".join(left) or "empty")
-        # Runbook: a hung spooler is restarted; queued jobs are spool files and survive it.
+        # The job the port is sending cannot go at once: it is marked Deleting and stays until the
+        # port gives up or the spooler restarts (measured: both outcomes occur, by timing).
+        gone = not [j for j in left if j.startswith(f"{first}=") and "Deleting" not in j]
+        d.record(gone, "during", f"runbook: stale job {first} cancelled (Remove-PrintJob: gone or Deleting)",
+                 ", ".join(left) or "empty")
+        # Runbook: a stuck queue gets a spooler restart; queued jobs are spool files and survive it,
+        # a job marked Deleting does not.
         fs.ps("Restart-Service Spooler")
         left, _ = d.until(lambda: queued(q), lambda v: isinstance(v, list) and len(v) == 1, 60, 5)
-        d.record(isinstance(left, list) and len(left) == 1, "during", "runbook: the other job survives a spooler restart",
+        ok = isinstance(left, list) and [j.split("=")[0] for j in left] == [second]
+        d.record(ok, "during", f"runbook: after a spooler restart only job {second} is left (it survives, {first} is gone)",
                  ", ".join(left) if isinstance(left, list) else str(left))
     finally:
         d.event("RESTORE: print-device started on br-prn01 (the printer is back)")

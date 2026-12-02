@@ -62,8 +62,14 @@ during the outage): one dead printer does not block the server.
    Remove-PrintJob -ComputerName hq-fs01 -PrinterName BR-PRN01 -ID <Id>
    ```
 
-2. Still stuck: restart the spooler (C.1). Queued jobs are spool files on disk, so they survive
-   a restart (measured in the drill). Restarting does not mean "everyone prints again".
+   A job that waits in the queue disappears at once. The job the server is *sending* (status
+   `Printing`) may only turn into `Deleting, Printing, Retained` and stay there while the port
+   keeps retrying a dead printer (measured: one drill run deleted it at once, the next one left
+   it in `Deleting`).
+2. Still listed as `Deleting`, or the queue does not move: restart the spooler (C.1). A job marked
+   `Deleting` is gone after the restart. Queued jobs are spool files on disk and survive it, and
+   they print when the printer answers (measured in the drill). A restart does not throw away
+   the users' work.
 3. A job that never leaves *Printing* when the printer is reachable points to the driver.
    Driver isolation keeps a crashing driver in its own `PrintIsolationHost.exe`. Look for driver
    errors in `PrintService/Admin`.
