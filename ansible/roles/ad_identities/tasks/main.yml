@@ -11,6 +11,17 @@
   loop_control:
     label: "{{ item.name }}"
 
+- name: Site groups (global) - where people work
+  microsoft.ad.group:
+    name: "{{ item.value.name }}"
+    scope: global
+    category: security
+    path: "OU=Roles,OU=Groups,OU=CORP,{{ ad_domain_dn }}"
+    description: "{{ item.value.description }}"
+  loop: "{{ ad_site_groups | dict2items }}"
+  loop_control:
+    label: "{{ item.value.name }}"
+
 - name: Resource groups (domain local) - RW and RO per share
   microsoft.ad.group:
     name: "DL-FS-{{ item.0.name }}-{{ item.1 | upper }}"
@@ -37,6 +48,19 @@
   loop_control:
     label: "{{ item.value.group }} <- {{ item.value.members | join(', ') }}"
 
+- name: Printer groups (domain local) - who may print on each printer (#39)
+  microsoft.ad.group:
+    name: "DL-PRN-{{ item.name }}-Print"
+    scope: domainlocal
+    category: security
+    path: "OU=Resources,OU=Groups,OU=CORP,{{ ad_domain_dn }}"
+    description: "Print on \\\\{{ print_server }}\\{{ item.name }} ({{ item.location }})"
+    members:
+      set: "{{ item.print }}"
+  loop: "{{ printers }}"
+  loop_control:
+    label: "DL-PRN-{{ item.name }}-Print <- {{ item.print | join(', ') }}"
+
 - name: Test users
   microsoft.ad.user:
     name: "{{ item.name }}"
@@ -50,7 +74,7 @@
     password_never_expires: true # lab test account
     enabled: true
     groups:
-      set: "{{ item.groups + ['Domain Users'] }}"
+      set: "{{ item.groups + ['Domain Users', ad_site_groups[item.site].name] }}"
   loop: "{{ ad_test_users }}"
   loop_control:
     label: "{{ item.name }} ({{ item.groups | join(', ') }})"

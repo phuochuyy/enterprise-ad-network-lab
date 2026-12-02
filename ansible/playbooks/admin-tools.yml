@@ -1,6 +1,7 @@
 # Admin tools on the admin workstation (GUI walkthroughs, docs/demo/): RSAT and the Hyper-V
 # management tools on br-cl01, so the lab is administered with the consoles a sysadmin uses
-# (ADUC, GPMC, DNS, DHCP, Failover Cluster Manager, Hyper-V Manager, Server Manager).
+# (ADUC, GPMC, DNS, DHCP, Failover Cluster Manager, Hyper-V Manager, Server Manager, Print
+# Management).
 # In production Tier 0 is administered from a dedicated privileged access workstation (PAW);
 # the lab uses its one Windows client for both roles, a documented shortcut.
 # Run: scripts/ansible.sh playbooks/admin-tools.yml
@@ -21,6 +22,7 @@
       - Rsat.FailoverCluster.Management.Tools~~~~0.0.1.0
       - Rsat.FileServices.Tools~~~~0.0.1.0
       - Rsat.ServerManager.Tools~~~~0.0.1.0
+      - Print.Management.Console~~~~0.0.1.0 # Print Management (#39); not Rsat.Print.* on Windows 11 24H2
   tasks:
     - name: RSAT features on demand (downloaded from Windows Update)
       ansible.windows.win_powershell:

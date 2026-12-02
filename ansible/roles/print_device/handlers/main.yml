@@ -1,0 +1,5 @@
+- name: Restart print device
+  ansible.builtin.systemd_service:
+    name: print-device
+    state: restarted
+    daemon_reload: true

@@ -1,0 +1,11 @@
+# Printing policy (issue #39, docs/print/README.md), applied on the forest root DC.
+print_policy_server_group: G-PrintServers # computer accounts of the print servers
+print_policy_gpos:
+  server: CORP-C-PrintServer # spooler on and shared, on the print servers only (CIS exception)
+  clients: CORP-C-PrintClients # Point and Print to the company print server only
+  users: CORP-U-Printers # printer connections per site (Group Policy Preferences)
+
+# Shared GPO helpers, prepended to every script of this role.
+print_policy_tools: |
+  {{ lookup('ansible.builtin.file', role_path ~ '/../ad_hardening/files/GpoTools.ps1') }}
+  {{ lookup('ansible.builtin.file', role_path ~ '/files/PrintGpo.ps1') }}

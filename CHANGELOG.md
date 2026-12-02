@@ -7,6 +7,16 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Printing (#39, ADR-0008, `docs/print/`): `playbooks/print.yml`, idempotent.
+  - Print server on hq-fs01: Type 4 class-driver queues (isolated), shared and published in AD. Print permission per printer goes to a DL group (AGDLP, new site groups `G-Staff-HQ` and `G-Staff-Branch`). Auditing is on (event 307).
+  - One printer per site in new Printers VLANs 35 and 135. The printers are emulated: unprivileged LXC containers (VMIDs 251/252, 128 MB) that accept raw 9100 jobs and record each one. Only the print server may send them jobs.
+  - Users get their printers at logon without admin rights through the logon script `Connect-Printers.ps1` in `CORP-U-Printers`. GPP Shared Printer items are not used: they install the server's driver as the user, and `RestrictDriverInstallationToAdministrators=1` refuses that (measured, 0x80070005). The setting stays 1.
+  - `CORP-C-PrintServer` lets the spooler run on the print server only. It is filtered to `G-PrintServers` and linked first, with a host-scoped CIS exception (`hosts:` in `cis-exceptions.yml`, honored by the baseline generator and the compliance report). It also narrows the print server's RPC range to 49100-49199, because the spooler's own port policy is ignored by Server 2022. The firewalls open 135 and that range only.
+  - `CORP-C-PrintClients`: Point and Print restricted to the print server, logon script delay 0.
+  - The logon test checks each user's printers and default printer, prints a test page as the user (it must arrive at the right device and appear in event 307 under the user's name), and checks that the other site's printer is refused.
+  - `fw-policy-test` grows to 79 cases. New drill `scripts/drill.sh printer-offline` and runbook `docs/runbooks/printing.md`. GUI walkthrough `docs/demo/printing.md`; Print Management added to the admin tools.
+- `CORP-C-WorkstationBaseline`: *Always wait for the network at logon* (`SyncForegroundPolicy=1`). Measured: without it every logon used cached credentials (type 11), so a group change took two logons to apply, and a revoked group was honored once more. The logon test asserts logon type 2.
+- `lab-mem.py` and `lab-profile.sh` (companion repo) handle LXC containers as well as VMs.
 - Off-site backup path for the companion repo (hyperv-ha-dr-lab #25):
   - firewall rules let only hq-bkp01 and hq-bkr01 reach br-bkr01 (172.17.20.52) on the Veeam ports 6160, 6162 and 2500-3300, through the tunnel;
   - an OPNsense traffic shaper pipe on br-fw01 caps that traffic at 200 Mbit/s and leaves AD replication and users unshaped. The role now renders `TrafficShaper` and asserts the pipe is in force;

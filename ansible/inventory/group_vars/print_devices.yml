@@ -1,0 +1,5 @@
+# Emulated printers (issue #39): containers reached as root with the lab key, from the admin host
+# only (firewall rule "Admin host to printers"). Not domain members: a printer is a device.
+ansible_user: root
+ansible_ssh_private_key_file: "{{ lab_ssh_key }}"
+ansible_python_interpreter: /usr/bin/python3

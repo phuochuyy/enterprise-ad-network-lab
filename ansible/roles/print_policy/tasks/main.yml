@@ -1,0 +1,112 @@
+# Printing policy (issue #39, docs/print/README.md) on the forest root DC:
+# - the print servers' computer group, which the server GPO is filtered to;
+# - CORP-C-PrintServer: the spooler runs and accepts client connections on the print servers only.
+#   The CIS member GPO keeps both off for every other member; this GPO is linked first, so it
+#   wins on the hosts it applies to (cis-exceptions.yml, hosts: [hq-fs01]);
+# - CORP-C-PrintClients: clients Point and Print to the company print server only;
+# - CORP-U-Printers: each user's printer connections, by group: a logon script (files/
+#   Connect-Printers.ps1), not GPP Shared Printer items, which install the server's driver as the
+#   user and are refused while RestrictDriverInstallationToAdministrators=1 (measured).
+- name: Print server computer group
+  microsoft.ad.group:
+    name: "{{ print_policy_server_group }}"
+    scope: global
+    category: security
+    path: "OU=Roles,OU=Groups,OU=CORP,{{ ad_domain_dn }}"
+    description: Print servers - CORP-C-PrintServer applies to them
+    members:
+      set: ["{{ print_server }}$"]
+
+- name: Print server GPO - spooler on and shared, print servers only
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ print_policy_gpos.server }}"
+      Group: "{{ print_policy_server_group }}"
+      Link: "OU=Servers,OU=HQ,OU=CORP,{{ ad_domain_dn }}"
+      RpcPorts: "{{ print_rpc_ports.first }}-{{ print_rpc_ports.last }}"
+    script: "{{ print_policy_params }}\n{{ print_policy_tools }}\n{{ print_policy_script }}"
+  vars:
+    print_policy_params: param([string]$Name, [string]$Group, [string]$Link, [string]$RpcPorts)
+    print_policy_script: |
+      $ErrorActionPreference = 'Stop'
+      $gpo = Get-LabGpo -Name $Name -Status 'UserSettingsDisabled'
+      # CIS 5.2.1 / 18.7.1 say 4 (disabled) / 2 (refuse client connections); a print server needs both.
+      Set-LabGpoRegistryValue $gpo 'HKLM\SYSTEM\CurrentControlSet\Services\Spooler' 'Start' 'DWord' 2
+      Set-LabGpoRegistryValue $gpo 'HKLM\Software\Policies\Microsoft\Windows NT\Printers' 'RegisterSpoolerRemoteRpcEndPoint' 'DWord' 1
+      # The host's dynamic RPC ports, the spooler's included, from a 100-port range: the firewalls
+      # open that range, not 49152-65535 (read at boot: the print server role reboots once).
+      $rpc = 'HKLM\Software\Microsoft\Rpc\Internet'
+      Set-LabGpoMultiString $gpo $rpc 'Ports' @($RpcPorts)
+      Set-LabGpoRegistryValue $gpo $rpc 'PortsInternetAvailable' 'String' 'Y'
+      Set-LabGpoRegistryValue $gpo $rpc 'UseInternetPorts' 'String' 'Y'
+      # Ignored by Server 2022 20348.2113 (measured); removed so the GPO holds no dead setting.
+      $dead = 'HKLM\Software\Policies\Microsoft\Windows NT\Printers\RPC'
+      if (Get-GPRegistryValue -Guid $gpo.Id -Key $dead -ValueName 'RpcTcpPort' -ErrorAction SilentlyContinue) {
+          Remove-GPRegistryValue -Guid $gpo.Id -Key $dead -ValueName 'RpcTcpPort' | Out-Null
+          $script:LabChanged = $true
+      }
+      Set-LabGpoFilter $gpo $Group
+      Set-LabGpoLink $gpo @($Link) -First
+      $Ansible.Changed = $script:LabChanged
+
+- name: Print client GPO - Point and Print to the company print server only
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ print_policy_gpos.clients }}"
+      Server: "{{ print_server_fqdn }}"
+      LinksJson: "{{ ['OU=Workstations,OU=HQ,OU=CORP', 'OU=Workstations,OU=Branch,OU=CORP'] | map('regex_replace', '$', ',' ~ ad_domain_dn) | list | to_json }}"
+    script: "{{ print_policy_params }}\n{{ print_policy_tools }}\n{{ print_policy_script }}"
+  vars:
+    print_policy_params: param([string]$Name, [string]$Server, [string]$LinksJson)
+    print_policy_script: |
+      $ErrorActionPreference = 'Stop'
+      $gpo = Get-LabGpo -Name $Name -Status 'UserSettingsDisabled'
+      # "Point and Print Restrictions": users may connect to printers on this server only. The
+      # warning and elevation settings of the same policy are the CIS GPO's (18.7.12/13: always
+      # warn and elevate), and drivers stay administrators-only (18.7.10).
+      $pp = 'HKLM\Software\Policies\Microsoft\Windows NT\Printers\PointAndPrint'
+      Set-LabGpoRegistryValue $gpo $pp 'Restricted' 'DWord' 1
+      Set-LabGpoRegistryValue $gpo $pp 'TrustedServers' 'DWord' 1
+      Set-LabGpoRegistryValue $gpo $pp 'InForest' 'DWord' 0
+      Set-LabGpoRegistryValue $gpo $pp 'ServerList' 'String' $Server
+      # "Package Point and print - Approved servers": the same single server.
+      $pkg = 'HKLM\Software\Policies\Microsoft\Windows NT\Printers\PackagePointAndPrint'
+      Set-LabGpoRegistryValue $gpo $pkg 'PackagePointAndPrintServerList' 'DWord' 1
+      Set-LabGpoRegistryValue $gpo "$pkg\ListofServers" $Server 'String' $Server
+      # "Configure Logon Script Delay": 0, so CORP-U-Printers' logon script runs at logon, not 5 min later.
+      $sys = 'HKLM\Software\Policies\Microsoft\Windows\System'
+      Set-LabGpoRegistryValue $gpo $sys 'EnableLogonScriptDelay' 'DWord' 1
+      Set-LabGpoRegistryValue $gpo $sys 'AsyncScriptDelay' 'DWord' 0
+      Set-LabGpoLink $gpo @($LinksJson | ConvertFrom-Json | ForEach-Object { $_ })
+      $Ansible.Changed = $script:LabChanged
+
+- name: User printers GPO - each user's printers by group, at logon
+  ansible.windows.win_powershell:
+    parameters:
+      Name: "{{ print_policy_gpos.users }}"
+      Server: "{{ print_server_fqdn }}"
+      PrintersJson: "{{ printers | to_json }}"
+      Template: "{{ lookup('ansible.builtin.file', 'Connect-Printers.ps1') }}"
+      Link: "OU=CORP,{{ ad_domain_dn }}"
+    script: "{{ print_policy_params }}\n{{ print_policy_tools }}\n{{ print_policy_script }}"
+  vars:
+    print_policy_params: param([string]$Name, [string]$Server, [string]$PrintersJson, [string]$Template, [string]$Link)
+    print_policy_script: |
+      $ErrorActionPreference = 'Stop'
+      $gpo = Get-LabGpo -Name $Name -Status 'ComputerSettingsDisabled'
+      function Sids([string[]]$Groups) { ($Groups | ForEach-Object { "'" + (Get-ADGroup -Identity $_).SID.Value + "'" }) -join ', ' }
+      # One line per printer: its print groups and the groups it is the default printer for, as SIDs
+      # (the DL group that holds the permission, so the script and the printer's ACL agree).
+      $rows = foreach ($p in @($PrintersJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          $dl = "DL-PRN-$($p.name)-Print"
+          "    @{ Name = '$($p.name)'; Print = @($(Sids @($dl))); DefaultFor = @($(Sids @($p.default_for))) } # $($p.location)"
+      }
+      $body = $Template.Replace('#SERVER#', $Server).Replace('#PRINTERS#', ($rows -join "`r`n")) -replace "`r?`n", "`r`n"
+      Set-LabGpoUserLogonScript $gpo 'Connect-Printers.ps1' $body
+      Set-LabGpoLink $gpo @($Link)
+      $Ansible.Changed = $script:LabChanged
+
+- name: Every DC serves the same printing GPOs
+  ansible.builtin.include_tasks: "{{ role_path }}/../gpo_baseline/tasks/converge.yml"
+  vars:
+    gpo_baseline_converge_names: "{{ print_policy_gpos.values() | list }}"

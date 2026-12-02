@@ -110,6 +110,12 @@ gpo_workstation_baseline:
     - { key: 'HKLM\Software\Policies\Microsoft\Windows\RemovableStorageDevices', name: Deny_All, value: 1, why: Block all removable storage }
     - { key: 'HKLM\Software\Policies\Microsoft\Windows\OOBE', name: DisablePrivacyExperience, value: 1, why: No privacy-settings screen at first logon }
     - { key: 'HKLM\Software\Microsoft\Windows\CurrentVersion\Policies\System', name: EnableFirstLogonAnimation, value: 0, why: No first-logon animation }
+    # "Always wait for the network at computer startup and logon". Without it Windows logs users on
+    # with cached credentials (measured: logon type 11, GP "foreground asynchronous"), so the token
+    # carries the groups of the PREVIOUS logon: a new group (a printer, a share) takes two logons,
+    # and a removed one is still honored once (#39, #44).
+    - { key: 'HKLM\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon', name: SyncForegroundPolicy, value: 1,
+        why: Logons by a DC with current groups (no cached fast logon) }
 # Earlier GPO names that must not linger.
 gpo_retired: [CORP-C-RemovableStorageDeny]
 

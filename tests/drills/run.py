@@ -4,11 +4,13 @@ runbook's detection steps show, restore, and measure the recovery. Writes a Mark
 
   dc-failure   hq-dc01 (PDC, all FSMO roles) goes down        runbook docs/runbooks/dc-failure.md
   vpn-down     the site-to-site tunnel drops (br-fw01 side)   runbook docs/runbooks/vpn-down.md
+  printer-offline  br-prn01 stops answering; jobs pile up      runbook docs/runbooks/printing.md
 
 The failure is always undone in a finally block, also when a check or the drill itself fails.
 Usage: run.py <scenario> <report.md>      (scripts/drill.sh)
 """
 import datetime
+import json
 import os
 import subprocess
 import sys
@@ -28,6 +30,9 @@ LNX = "172.16.20.61"  # hq-lnx01, the HQ member that the checks run from
 BR_FW = "10.10.10.12"  # br-fw01 WAN
 FILE_SERVER = "hq-fs01.corp.huylab.internal"
 WG_CONTROL = "/usr/local/opnsense/scripts/wireguard/wg-service-control.php"
+PRINT_SERVER = {"name": "hq-fs01", "ip": "172.16.20.21"}
+PRINTERS = {"BR-PRN01": "172.17.35.50", "HQ-PRN01": "172.16.35.50"}  # queue -> emulated device
+JOBS_LOG = "/var/lib/print-device/jobs.log"
 
 # A domain user's real logon on hq-lnx01, then Kerberos onward to the file server.
 LOGON_SCRIPT = r"""
@@ -220,6 +225,99 @@ def vpn_down(d: Drill) -> None:
     d.recovered()
 
 
+def printer_offline(d: Drill) -> None:
+    fs = Win(PRINT_SERVER["name"], PRINT_SERVER["ip"])
+    q, dev = "BR-PRN01", PRINTERS["BR-PRN01"]
+
+    def arrived(queue: str) -> list:
+        rc, out = ssh_key(PRINTERS[queue], f"cat {JOBS_LOG} 2>/dev/null", user="root")
+        return [json.loads(line)["file"] for line in out.splitlines() if line.startswith("{")] if rc == 0 else []
+
+    def test_page(queue: str) -> str:
+        return fs.ps(f"$p = Get-CimInstance Win32_Printer -Filter \"Name='{queue}'\"; "
+                     "(Invoke-CimMethod -InputObject $p -MethodName PrintTestPage).ReturnValue")
+
+    def queued(queue: str) -> list:
+        out = fs.ps(f"Get-PrintJob -PrinterName {queue} | ForEach-Object {{ \"$($_.Id)=$($_.JobStatus)\" }}")
+        return [line for line in out.splitlines() if line]
+
+    def lands(queue: str, before: list, timeout: float = 120) -> tuple:
+        return d.until(lambda: [f for f in arrived(queue) if f not in before], bool, timeout, 5)
+
+    d.event("baseline: both queues empty, a test page reaches br-prn01")
+    for name in PRINTERS:
+        jobs = queued(name)
+        d.record(not jobs, "baseline", f"{name}: queue empty", ", ".join(jobs) or "empty")
+    before = arrived(q)
+    rv = test_page(q)
+    new, secs = lands(q, before)
+    d.record(rv == "0" and secs is not None, "baseline", f"test page on {q} reaches its device",
+             f"in {secs:.0f} s" if secs is not None else "nothing in 2 min")
+
+    d.event(f"FAILURE: {q}'s device goes offline (print-device stopped on br-prn01)")
+    stopped, survivors = time.time(), 0
+    try:
+        ssh_key(dev, "systemctl stop print-device", user="root")
+        port = fs.ps(f"(Test-NetConnection {dev} -Port 9100 -WarningAction SilentlyContinue).TcpTestSucceeded")
+        d.record(port == "False", "during", f"detection: hq-fs01 cannot open {dev}:9100", f"TcpTestSucceeded={port}")
+        before = before + (new or [])  # what the device had before the outage
+        test_page(q)
+        test_page(q)
+        jobs, secs = d.until(lambda: queued(q), lambda v: isinstance(v, list) and len(v) >= 2, 60, 5)
+        time.sleep(30)
+        jobs = queued(q)
+        d.record(len(jobs) == 2, "during", f"detection: both jobs wait in the {q} queue (Get-PrintJob)", ", ".join(jobs) or "empty")
+        status = fs.ps(f"(Get-Printer {q}).PrinterStatus")
+        d.record(True, "during", f"detection: Get-Printer {q} PrinterStatus (recorded for the runbook)", status)
+        other_before = arrived("HQ-PRN01")
+        test_page("HQ-PRN01")
+        _, secs = lands("HQ-PRN01", other_before)
+        d.record(secs is not None, "during", "HQ-PRN01 keeps printing (one dead printer does not block the server)",
+                 f"in {secs:.0f} s" if secs is not None else "nothing in 2 min")
+        # Runbook: a job nobody wants any more is cancelled, not left to print when the printer returns.
+        first = jobs[0].split("=")[0] if jobs else "0"
+        second = jobs[1].split("=")[0] if len(jobs) > 1 else "0"
+        fs.ps(f"Remove-PrintJob -PrinterName {q} -ID {first}")
+        left = queued(q)
+        # The job the port is sending cannot go at once: it is marked Deleting and stays until the
+        # port gives up or the spooler restarts (measured: both outcomes occur, by timing).
+        gone = not [j for j in left if j.startswith(f"{first}=") and "Deleting" not in j]
+        d.record(gone, "during", f"runbook: stale job {first} cancelled (Remove-PrintJob: gone or Deleting)",
+                 ", ".join(left) or "empty")
+        # Runbook: a stuck queue gets a spooler restart. The cancelled job is always gone after it.
+        # The waiting job usually survives (spool files on disk), but not always: measured 5 of 6
+        # restarts kept it, and the one that lost it followed a cancel stuck in Deleting. So the
+        # drill records what survived, and the recovery checks that every survivor prints.
+        fs.ps("Restart-Service Spooler")
+        time.sleep(15)
+        left = queued(q)
+        ids = [j.split("=")[0] for j in left]
+        survivors = len(ids)
+        d.record(first not in ids, "during", f"runbook: after a spooler restart the cancelled job {first} is gone",
+                 f"left: {', '.join(left) or 'none'} (waiting job {second} {'survived' if second in ids else 'LOST - users must print again'})")
+    finally:
+        d.event("RESTORE: print-device started on br-prn01 (the printer is back)")
+        ssh_key(dev, "systemctl start print-device", user="root")
+        restored = time.time()
+
+    if survivors:
+        new, secs = lands(q, before, 300)
+        time.sleep(10)  # a second, unexpected job would land right after the first
+        new = [f for f in arrived(q) if f not in before]
+        d.record(secs is not None and len(new) == survivors, "recovery",
+                 "every job left in the queue prints by itself, the cancelled one never does",
+                 f"{len(new)} of {survivors} job(s), first after {secs:.0f} s" if secs is not None else "nothing in 5 min")
+    else:
+        time.sleep(30)
+        new = [f for f in arrived(q) if f not in before]
+        d.record(not new, "recovery", "nothing was left to print, and the cancelled job never prints",
+                 f"{len(new)} job(s) arrived")
+    jobs, secs = d.until(lambda: queued(q), lambda v: v == [], 120, 5)
+    d.record(secs is not None, "recovery", f"{q} queue empty again",
+             (", ".join(jobs) or "empty") if isinstance(jobs, list) else str(jobs))
+    d.event(f"printer back; outage lasted {restored - stopped:.0f} s")
+
+
 SCENARIOS = {
     "dc-failure": (dc_failure, "DC failure: hq-dc01 down", "dc-failure.md",
                    "hq-dc01 - the PDC emulator, holder of all FSMO roles, HQ's DNS server and KDC - is shut down. "
@@ -229,6 +327,10 @@ SCENARIOS = {
                  "WireGuard is stopped on br-fw01: HQ and Branch lose each other. Each site must keep "
                  "authenticating, resolving and leasing addresses on its own DC; then the tunnel is restored and "
                  "the domain must converge."),
+    "printer-offline": (printer_offline, "Printer offline: jobs stuck in the queue", "printing.md",
+                        "br-prn01's device stops answering. Its jobs must wait in the queue on hq-fs01 while the "
+                        "other printer keeps working; a stale job is cancelled, the spooler is restarted, and when "
+                        "the device returns every job still queued must print by itself and the cancelled one never."),
 }
 
 
@@ -257,7 +359,7 @@ def main(scenario: str, report_file: str) -> int:
             fh.write(f"| {t} | {text} |\n")
         fh.write("\n## Checks\n\n| | Phase | Check | Observed |\n| --- | --- | --- | --- |\n")
         for ok, phase, check, observed in d.rows:
-            fh.write(f"| {'✅' if ok else '❌'} | {phase} | {check} | {' '.join(observed.replace('|', '/').split())} |\n")
+            fh.write(f"| {'✅' if ok else '❌'} | {phase} | {check} | {' '.join(observed.replace('|', '/').split()) or '-'} |\n")
     print(f"--- {passed}/{len(d.rows)} passed in {total / 60:.0f} min - report: {report_file}")
     return 1 if d.failures else 0
 

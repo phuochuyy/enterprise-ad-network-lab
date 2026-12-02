@@ -42,6 +42,12 @@ class BaselineTest(unittest.TestCase):
         self.assertEqual([v["id"] for v in cb.baseline(rows, exc, "client", {})], ["2"])
         self.assertEqual([v["id"] for v in cb.baseline(rows, exc, "dc", {})], ["1"])
 
+    def test_host_exceptions_stay_in_the_gpo(self):
+        # A named-host deviation is written by an override GPO; the tier GPO keeps the CIS value.
+        rows = [row("1", item="A"), row("2", item="B")]
+        exc = [{"ids": ["1"], "scope": "member", "hosts": ["hq-fs01"]}]
+        self.assertEqual([v["id"] for v in cb.baseline(rows, exc, "member", {})], ["1", "2"])
+
     def test_non_registry_hkcu_and_duplicates(self):
         rows = [row("1", method="accesschk"), row("2", path="HKCU:\\Software\\X"), row("3", item="A"), row("4", item="A")]
         out = cb.baseline(rows, [], "member", {})

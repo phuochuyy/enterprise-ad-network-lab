@@ -57,6 +57,21 @@ all:
       hosts:
         hq-fs01:
         hq-dc01:
+    # Print server (issue #39): the spooler is on and shared here only (GPO CORP-C-PrintServer).
+    print_servers:
+      hosts:
+        hq-fs01:
+    # Emulated network printers (issue #39): LXC containers in the Printers VLANs, role print_device.
+    print_devices:
+      hosts:
+        hq-prn01:
+          ansible_host: 172.16.35.50
+          pve_vmid: 251
+          ad_site: HQ
+        br-prn01:
+          ansible_host: 172.17.35.50
+          pve_vmid: 252
+          ad_site: BRANCH
     linux_servers:
       hosts:
         hq-lnx01:

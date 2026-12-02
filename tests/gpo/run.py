@@ -9,6 +9,11 @@
    one logon only), wait for the desktop, then read the user's mapped drives
    (HKU\\<SID>\\Network) and applied user GPOs. Item-level targeting must give exactly the
    expected letters. The user is logged off before the next one.
+4. Printing (#39), in the same logon: the user's printer connections and default printer
+   (HKU\\<SID>\\Printers), then, AS the user (a scheduled task in their session), a test page on
+   the default printer - it must reach that printer's device, and the print server's audit log
+   (event 307) must name the user - and a connection to the other site's printer, which must be
+   refused.
    Windows 11 does NOT delete DefaultPassword when AutoLogonCount reaches 0 (observed on the
    first run), so the test removes the autologon credentials itself after every logon - and in
    a finally block if anything fails - and checks they are gone.
@@ -28,6 +33,8 @@ import winrm
 import yaml
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", "lib"))
+from remote import ssh_key  # noqa: E402
 SECRETS = os.path.expanduser("~/.config/lab/secrets.json")
 WINLOGON = r"HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Winlogon"
 
@@ -75,7 +82,93 @@ def clear_autologon(client: "Host") -> None:
               f"Set-ItemProperty '{WINLOGON}' -Name AutoAdminLogon -Value '0'")
 
 
-def run_logons(t: dict, client: "Host", user_pw: str, record) -> None:
+def as_user(client: "Host", domain: str, user: str, script: str, timeout: int = 180) -> dict:
+    """Run PowerShell AS the logged-on user, in their session: a scheduled task with an interactive
+    principal needs no password. The script returns an object; it comes back as JSON."""
+    import base64
+    out = f"C:\\ProgramData\\LabTest\\{user}.json"
+    # The output file is written last, also on error: its presence means the task is done.
+    body = (f"$ErrorActionPreference = 'Stop'; try {{ $r = & {{ {script} }} }} catch {{ $r = @{{ error = $_.Exception.Message }} }}; "
+            f"$r | ConvertTo-Json -Depth 4 -Compress | Set-Content -Encoding UTF8 -Path '{out}'")
+    enc = base64.b64encode(body.encode("utf-16-le")).decode()
+    task = f"LabTest-{user}"
+    client.ps(f"New-Item -ItemType Directory -Force C:\\ProgramData\\LabTest | Out-Null; if (Test-Path '{out}') {{ Remove-Item '{out}' }}; "
+              f"$a = New-ScheduledTaskAction -Execute powershell.exe -Argument '-NoProfile -WindowStyle Hidden -EncodedCommand {enc}'; "
+              f"$p = New-ScheduledTaskPrincipal -UserId '{domain}\\{user}' -LogonType Interactive; "
+              f"Register-ScheduledTask -TaskName '{task}' -Action $a -Principal $p -Force | Out-Null; Start-ScheduledTask -TaskName '{task}'")
+    try:
+        deadline, text = time.time() + timeout, ""
+        while not text and time.time() < deadline:
+            time.sleep(5)
+            text = client.ps(f"if (Test-Path '{out}') {{ Get-Content -Raw '{out}' }}")
+        return json.loads(text) if text else {"error": "no output (task result "
+                                              + client.ps(f"(Get-ScheduledTaskInfo -TaskName '{task}').LastTaskResult") + ")"}
+    finally:
+        # Guarded, not -ErrorAction SilentlyContinue: an error still makes powershell.exe exit 1.
+        client.ps(f"if (Get-ScheduledTask -TaskName '{task}' -ErrorAction Ignore) {{ Unregister-ScheduledTask -TaskName '{task}' -Confirm:$false }}; "
+                  f"if (Test-Path '{out}') {{ Remove-Item '{out}' }}; exit 0")
+
+
+def device_jobs(t: dict, printer: str) -> list:
+    rc, out = ssh_key(t["print_devices"][printer], f"cat {t['print_jobs_log']} 2>/dev/null", user="root")
+    return [json.loads(line) for line in out.splitlines() if line.startswith("{")] if rc == 0 else []
+
+
+def check_printing(t: dict, client: "Host", server: "Host", logon: dict, sid: str, record) -> None:
+    user, unc = logon["user"], f"\\\\{t['print_server']['fqdn']}\\"
+    # The logon script runs next to the desktop, not before it: wait until it logged its default.
+    script_log = (f"$l = Join-Path (Get-ItemProperty 'Registry::HKEY_USERS\\{sid}\\Volatile Environment').LOCALAPPDATA "
+                  "'Corp\\printers.log'; if (Test-Path $l) { Get-Content $l -Tail 20 }")
+    deadline, log = time.time() + 180, ""
+    while time.time() < deadline and "default " not in log and "FAILED" not in log:
+        time.sleep(10)
+        log = client.ps(script_log)
+    conns = client.ps(f"$k = 'Registry::HKEY_USERS\\{sid}\\Printers\\Connections'; "
+                      f"if (Test-Path $k) {{ (Get-ChildItem $k).PSChildName -join ';' }}")
+    got = sorted(c.split(",")[-1].upper() for c in conns.split(";") if c)
+    record("FAILED" not in log and "default " in log, user, "logon script Connect-Printers.ps1 ran without errors",
+           " / ".join(line.split(" ", 1)[-1] for line in log.splitlines()[-3:]) or "no log in 3 min")
+    record(got == sorted(p.upper() for p in logon["printers"]), user, f"printers exactly {', '.join(logon['printers'])}",
+           ", ".join(got) or "none")
+    dev = client.ps(f"(Get-ItemProperty 'Registry::HKEY_USERS\\{sid}\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Windows' "
+                    "-ErrorAction SilentlyContinue).Device")
+    default = dev.split(",")[0].rsplit("\\", 1)[-1] if dev else ""
+    record(default.upper() == logon["default"].upper(), user, f"default printer {logon['default']}", dev.split(",")[0] or "none")
+
+    before = {j["file"] for j in device_jobs(t, logon["default"])}
+    since = server.ps("(Get-Date).ToUniversalTime().ToString('o')")
+    page = as_user(client, t["domain"], user,
+                   "$p = Get-CimInstance Win32_Printer -Filter 'Default=TRUE'; "
+                   "$res = Invoke-CimMethod -InputObject $p -MethodName PrintTestPage; "
+                   "@{ printer = $p.Name; result = $res.ReturnValue }")
+    record(page.get("result") == 0, user, "test page sent as the user", f"{page.get('printer', page.get('error'))}: "
+           f"PrintTestPage={page.get('result')}")
+    new, deadline = [], time.time() + 120
+    while not new and time.time() < deadline:
+        time.sleep(5)
+        new = [j for j in device_jobs(t, logon["default"]) if j["file"] not in before]
+    ok = bool(new) and all(j["peer"] == t["print_server"]["ip"] and j["bytes"] > 0 and j["complete"] for j in new)
+    record(ok, user, f"the job reached {logon['default']}'s device, from the print server",
+           "; ".join(f"{j['bytes']} B from {j['peer']}" + (f", PJL user {j['pjl_user']}" if j.get("pjl_user") else "") for j in new)
+           or "nothing arrived in 120 s")
+    audit = server.ps("Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-PrintService/Operational'; Id=307; "
+                      f"StartTime=[datetime]::Parse('{since}').ToLocalTime()}} -ErrorAction SilentlyContinue | "
+                      f"Where-Object {{ $_.Properties[2].Value -eq '{user}' }} | Select-Object -First 1 | "
+                      "ForEach-Object { \"$($_.Properties[2].Value) printed on $($_.Properties[4].Value) via $($_.Properties[5].Value)\" }; "
+                      "exit 0")  # no event at all leaves $? false, and powershell.exe would exit 1
+    record(logon["default"] in audit, user, "print server audit log (event 307) names the user and the printer",
+           audit or "no event 307 for the user")
+    if logon.get("denied"):
+        res = as_user(client, t["domain"], user,
+                      f"try {{ Add-Printer -ConnectionName '{unc}{logon['denied']}'; @{{ connected = $true }} }} "
+                      "catch { @{ connected = $false; error = $_.Exception.Message } }")
+        record(res.get("connected") is False, user, f"no connection to {logon['denied']} (no print permission)",
+               (res.get("error") or ("CONNECTED" if res.get("connected") else str(res)))[:100])
+        if res.get("connected"):
+            as_user(client, t["domain"], user, f"Remove-Printer -Name '{unc}{logon['denied']}'; @{{}}")
+
+
+def run_logons(t: dict, client: "Host", user_pw: str, record, server: "Host") -> None:
     for logon in t["logons"]:
         user = logon["user"]
         print(f"--- interactive logon {t['domain']}\\{user}", flush=True)
@@ -92,6 +185,14 @@ def run_logons(t: dict, client: "Host", user_pw: str, record) -> None:
                                 f"Where-Object UserName -eq '{t['domain']}\\{user}')") == "True"
             time.sleep(10)
         record(desktop, user, "interactive logon reached the desktop", "explorer.exe running as the user")
+        # Type 2 = authenticated by a DC now, with the user's current groups; 11 = cached
+        # credentials, whose token holds the groups of the previous logon (SyncForegroundPolicy).
+        ltype = client.ps("$e = Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624; StartTime=(Get-Date).AddMinutes(-15)} "
+                          f"-ErrorAction SilentlyContinue | Where-Object {{ $_.Properties[5].Value -eq '{user}' -and "
+                          "$_.Properties[8].Value -in 2,11 } | Select-Object -First 1; "
+                          "if ($e) { $e.Properties[8].Value }; exit 0")
+        record(ltype == "2", user, "logon authenticated by a DC (type 2), not cached credentials (type 11)",
+               f"logon type {ltype or '?'}")
         time.sleep(30)  # let user policy processing finish after the shell starts
         sid = client.ps(f"(New-Object Security.Principal.NTAccount('{t['domain']}','{user}'))"
                         f".Translate([Security.Principal.SecurityIdentifier]).Value")
@@ -105,6 +206,9 @@ def run_logons(t: dict, client: "Host", user_pw: str, record) -> None:
                ", ".join(f"{k}: {v}" for k, v in sorted(drives.items())) or "none")
         gp = client.ps(f"gpresult /user {t['domain']}\\{user} /scope user /r")
         record(t["user_gpo"] in gp, user, f"GPO {t['user_gpo']} applied", "gpresult /scope user")
+        if logon.get("printers"):
+            record(t["print_user_gpo"] in gp, user, f"GPO {t['print_user_gpo']} applied", "gpresult /scope user")
+            check_printing(t, client, server, logon, sid, record)
         clear_autologon(client)
         cleared = client.ps(f"[bool](Get-ItemProperty '{WINLOGON}' -Name DefaultPassword -ErrorAction SilentlyContinue)")
         record(cleared == "False", user, "autologon credentials removed after the logon", f"DefaultPassword present={cleared}")
@@ -119,6 +223,7 @@ def main(test_file: str, report_file: str) -> int:
         sec = json.load(fh)
     client, dc = Host(t["client"]["ip"], sec["admin_password"]), Host(t["dc"]["ip"], sec["admin_password"])
     client_dc = Host(t["client_dc"]["ip"], sec["admin_password"])
+    server = Host(t["print_server"]["ip"], sec["admin_password"])
     user_pw = sec["ad_test_user_password"]
     rows, failures = [], 0
     started = time.time()
@@ -186,7 +291,7 @@ def main(test_file: str, report_file: str) -> int:
     dc.ps(f"Unlock-ADAccount -Identity {lock}")
 
     try:
-        run_logons(t, client, user_pw, record)
+        run_logons(t, client, user_pw, record, server)
     finally:
         clear_autologon(client)  # never leave a stored password behind, whatever happened
 

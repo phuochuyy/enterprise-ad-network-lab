@@ -4,7 +4,10 @@
 # here is never written by the CIS baseline GPOs (scripts/hardening/cis_baseline.py).
 #
 # IDs are those of the finding list of the host's OS (servers and the client use different
-# numbering). scope: all | servers (DCs and members) | dc | member | client
+# numbering). scope: all | servers (DCs and members) | dc | member | client. hosts: [names] limits
+# an entry to those hosts; the tier GPO then keeps the CIS value and an override GPO deviates on
+# those hosts only (the print server, #39). not_hosts: [names] excludes hosts from an entry (the
+# report only: a GPO cannot leave out one host of a tier).
 tool_version: HardeningKitty v.0.9.4
 lists:
   Servers: CIS Microsoft Windows Server 2022 Benchmark v4.0.0 (Member Server profile, plus the DC-only items)
@@ -127,6 +130,18 @@ exceptions:
 # Findings that do not apply to the host: a variant for a role or feature it does not have. They
 # are left out of the host's checks (not counted as passed or failed). Role markers of the server
 # list ("(DC)", "(Member)") are handled without an entry here.
+  - ids: [5.2.1, 5.2.2, 18.7.1]
+    scope: member
+    hosts: [hq-fs01]
+    reason: >-
+      hq-fs01 is the print server (#39): its spooler runs and accepts client connections, set by
+      the override GPO CORP-C-PrintServer (filtered to that host, linked first). Its dynamic RPC
+      ports come from a 100-port range (49100-49199), so the firewalls open that range and 135 to
+      it, not 49152-65535. Every other member keeps the CIS values. Compensating controls:
+      drivers installed by administrators only (18.7.9 stays), Point and Print limited to this server with warnings and elevation,
+      RPC over TCP with packet privacy and Redirection Guard (18.7.2-18.7.8 stay), printers
+      reachable from this host only (their own VLAN), the spooler patched by the ring pipeline.
+
 not_applicable:
   - ids: [2.3.10.7]
     scope: dc
@@ -152,9 +167,11 @@ not_applicable:
     reason: Domain controller setting (ROCA-vulnerable Windows Hello for Business keys); the list has no marker.
   - ids: [5.1.2, 5.2.2]
     scope: servers
+    not_hosts: [hq-fs01]
     reason: >-
       The Print Spooler is not installed on the Server Core hosts (no such service, measured);
-      the registry items 5.1.1 / 5.2.1 keep it disabled if it ever appears.
+      the registry items 5.1.1 / 5.2.1 keep it disabled if it ever appears. Not on the print
+      server hq-fs01, where it is installed and runs (exception 5.2.1/5.2.2/18.7.1).
   - ids: [2.2.14.1, 2.2.29.1, 2.2.29.3]
     scope: client
     reason: >-
