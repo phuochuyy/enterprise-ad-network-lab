@@ -117,8 +117,10 @@ def device_jobs(t: dict, printer: str) -> list:
 def check_printing(t: dict, client: "Host", server: "Host", logon: dict, sid: str, record) -> None:
     user, unc = logon["user"], f"\\\\{t['print_server']['fqdn']}\\"
     # The logon script runs next to the desktop, not before it: wait until it logged its default.
-    script_log = (f"$l = Join-Path (Get-ItemProperty 'Registry::HKEY_USERS\\{sid}\\Volatile Environment').LOCALAPPDATA "
-                  "'Corp\\printers.log'; if (Test-Path $l) { Get-Content $l -Tail 20 }")
+    # No session (the logon failed): no Volatile Environment, so no log - not an error of the test.
+    script_log = (f"$v = (Get-ItemProperty 'Registry::HKEY_USERS\\{sid}\\Volatile Environment' -ErrorAction Ignore).LOCALAPPDATA; "
+                  "if ($v -and (Test-Path (Join-Path $v 'Corp\\printers.log'))) { Get-Content (Join-Path $v 'Corp\\printers.log') -Tail 20 }; "
+                  "exit 0")
     deadline, log = time.time() + 180, ""
     while time.time() < deadline and "default " not in log and "FAILED" not in log:
         time.sleep(10)
@@ -170,50 +172,56 @@ def check_printing(t: dict, client: "Host", server: "Host", logon: dict, sid: st
 
 def run_logons(t: dict, client: "Host", user_pw: str, record, server: "Host") -> None:
     for logon in t["logons"]:
-        user = logon["user"]
-        print(f"--- interactive logon {t['domain']}\\{user}", flush=True)
-        client.ps(f"Set-ItemProperty '{WINLOGON}' -Name AutoAdminLogon -Value '1'; "
-                  f"Set-ItemProperty '{WINLOGON}' -Name DefaultDomainName -Value '{t['domain']}'; "
-                  f"Set-ItemProperty '{WINLOGON}' -Name DefaultUserName -Value '{user}'; "
-                  f"Set-ItemProperty '{WINLOGON}' -Name DefaultPassword -Value '{user_pw}'; "
-                  f"Set-ItemProperty '{WINLOGON}' -Name AutoLogonCount -Value 1 -Type DWord")
-        client.reboot()
-        client.wait_up()
-        deadline, desktop = time.time() + 600, False
-        while time.time() < deadline and not desktop:
-            desktop = client.ps(f"[bool](Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | "
-                                f"Where-Object UserName -eq '{t['domain']}\\{user}')") == "True"
-            time.sleep(10)
-        record(desktop, user, "interactive logon reached the desktop", "explorer.exe running as the user")
-        # Type 2 = authenticated by a DC now, with the user's current groups; 11 = cached
-        # credentials, whose token holds the groups of the previous logon (SyncForegroundPolicy).
-        ltype = client.ps("$e = Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624; StartTime=(Get-Date).AddMinutes(-15)} "
-                          f"-ErrorAction SilentlyContinue | Where-Object {{ $_.Properties[5].Value -eq '{user}' -and "
-                          "$_.Properties[8].Value -in 2,11 } | Select-Object -First 1; "
-                          "if ($e) { $e.Properties[8].Value }; exit 0")
-        record(ltype == "2", user, "logon authenticated by a DC (type 2), not cached credentials (type 11)",
-               f"logon type {ltype or '?'}")
-        time.sleep(30)  # let user policy processing finish after the shell starts
-        sid = client.ps(f"(New-Object Security.Principal.NTAccount('{t['domain']}','{user}'))"
-                        f".Translate([Security.Principal.SecurityIdentifier]).Value")
-        drives = json.loads(client.ps(
-            f"$k = 'Registry::HKEY_USERS\\{sid}\\Network'; $m = @{{}}; "
-            f"if (Test-Path $k) {{ Get-ChildItem $k | ForEach-Object {{ $m[$_.PSChildName.ToUpper()] = "
-            f"(Get-ItemProperty $_.PSPath).RemotePath }} }}; $m | ConvertTo-Json -Compress") or "{}")
-        want = {k: f"{t['namespace']}\\{v}" for k, v in logon["drives"].items()}
-        ok = {k: v.lower() for k, v in drives.items()} == {k: v.lower() for k, v in want.items()}
-        record(ok, user, f"drives exactly {', '.join(f'{k}:' for k in sorted(want))}",
-               ", ".join(f"{k}: {v}" for k, v in sorted(drives.items())) or "none")
-        gp = client.ps(f"gpresult /user {t['domain']}\\{user} /scope user /r")
-        record(t["user_gpo"] in gp, user, f"GPO {t['user_gpo']} applied", "gpresult /scope user")
-        if logon.get("printers"):
-            record(t["print_user_gpo"] in gp, user, f"GPO {t['print_user_gpo']} applied", "gpresult /scope user")
-            check_printing(t, client, server, logon, sid, record)
-        clear_autologon(client)
-        cleared = client.ps(f"[bool](Get-ItemProperty '{WINLOGON}' -Name DefaultPassword -ErrorAction SilentlyContinue)")
-        record(cleared == "False", user, "autologon credentials removed after the logon", f"DefaultPassword present={cleared}")
-        client.ps("quser 2>$null | Select-String 'console' | ForEach-Object { logoff (($_ -split '\\s+')[2]) }; "
-                  "Start-Sleep -Seconds 10")
+        check_logon(t, client, server, logon, user_pw, record)
+
+
+def check_logon(t: dict, client: "Host", server: "Host", logon: dict, user_pw: str, record) -> None:
+    """One real interactive logon of logon["user"] on the client, and every check of its session:
+    drives, user GPOs, printers (when the logon lists them). Also used by the joiner test (#44)."""
+    user = logon["user"]
+    print(f"--- interactive logon {t['domain']}\\{user}", flush=True)
+    client.ps(f"Set-ItemProperty '{WINLOGON}' -Name AutoAdminLogon -Value '1'; "
+              f"Set-ItemProperty '{WINLOGON}' -Name DefaultDomainName -Value '{t['domain']}'; "
+              f"Set-ItemProperty '{WINLOGON}' -Name DefaultUserName -Value '{user}'; "
+              f"Set-ItemProperty '{WINLOGON}' -Name DefaultPassword -Value '{user_pw}'; "
+              f"Set-ItemProperty '{WINLOGON}' -Name AutoLogonCount -Value 1 -Type DWord")
+    client.reboot()
+    client.wait_up()
+    deadline, desktop = time.time() + 600, False
+    while time.time() < deadline and not desktop:
+        desktop = client.ps(f"[bool](Get-Process explorer -IncludeUserName -ErrorAction SilentlyContinue | "
+                            f"Where-Object UserName -eq '{t['domain']}\\{user}')") == "True"
+        time.sleep(10)
+    record(desktop, user, "interactive logon reached the desktop", "explorer.exe running as the user")
+    # Type 2 = authenticated by a DC now, with the user's current groups; 11 = cached
+    # credentials, whose token holds the groups of the previous logon (SyncForegroundPolicy).
+    ltype = client.ps("$e = Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4624; StartTime=(Get-Date).AddMinutes(-15)} "
+                      f"-ErrorAction SilentlyContinue | Where-Object {{ $_.Properties[5].Value -eq '{user}' -and "
+                      "$_.Properties[8].Value -in 2,11 } | Select-Object -First 1; "
+                      "if ($e) { $e.Properties[8].Value }; exit 0")
+    record(ltype == "2", user, "logon authenticated by a DC (type 2), not cached credentials (type 11)",
+           f"logon type {ltype or '?'}")
+    time.sleep(30)  # let user policy processing finish after the shell starts
+    sid = client.ps(f"(New-Object Security.Principal.NTAccount('{t['domain']}','{user}'))"
+                    f".Translate([Security.Principal.SecurityIdentifier]).Value")
+    drives = json.loads(client.ps(
+        f"$k = 'Registry::HKEY_USERS\\{sid}\\Network'; $m = @{{}}; "
+        f"if (Test-Path $k) {{ Get-ChildItem $k | ForEach-Object {{ $m[$_.PSChildName.ToUpper()] = "
+        f"(Get-ItemProperty $_.PSPath).RemotePath }} }}; $m | ConvertTo-Json -Compress") or "{}")
+    want = {k: f"{t['namespace']}\\{v}" for k, v in logon["drives"].items()}
+    ok = {k: v.lower() for k, v in drives.items()} == {k: v.lower() for k, v in want.items()}
+    record(ok, user, f"drives exactly {', '.join(f'{k}:' for k in sorted(want))}",
+           ", ".join(f"{k}: {v}" for k, v in sorted(drives.items())) or "none")
+    gp = client.ps(f"gpresult /user {t['domain']}\\{user} /scope user /r")
+    record(t["user_gpo"] in gp, user, f"GPO {t['user_gpo']} applied", "gpresult /scope user")
+    if logon.get("printers"):
+        record(t["print_user_gpo"] in gp, user, f"GPO {t['print_user_gpo']} applied", "gpresult /scope user")
+        check_printing(t, client, server, logon, sid, record)
+    clear_autologon(client)
+    cleared = client.ps(f"[bool](Get-ItemProperty '{WINLOGON}' -Name DefaultPassword -ErrorAction SilentlyContinue)")
+    record(cleared == "False", user, "autologon credentials removed after the logon", f"DefaultPassword present={cleared}")
+    client.ps("quser 2>$null | Select-String 'console' | ForEach-Object { logoff (($_ -split '\\s+')[2]) }; "
+              "Start-Sleep -Seconds 10")
 
 
 def main(test_file: str, report_file: str) -> int:

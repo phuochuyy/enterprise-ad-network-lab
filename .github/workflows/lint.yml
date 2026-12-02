@@ -66,6 +66,9 @@ jobs:
       - run: python -m unittest discover -s tests/host -v
       - run: python -m unittest discover -s tests/patching -v
       - run: python -m unittest discover -s tests/hardening -v
+      # The joiner/leaver catalog against the inventory (#44): reads YAML.
+      - run: pip install pyyaml==6.0.2
+      - run: python -m unittest discover -s tests/identity -v
 
   packer-validate:
     name: packer-validate

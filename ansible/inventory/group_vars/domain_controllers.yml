@@ -32,6 +32,7 @@ ad_ous:
   - { name: Roles, path: "OU=Groups,OU=CORP", description: Global groups - who people are (G) }
   - { name: Resources, path: "OU=Groups,OU=CORP", description: Domain local groups - what they get (DL) }
   - { name: Service Accounts, path: "OU=CORP", description: Service and gMSA accounts }
+  - { name: Leavers, path: "OU=CORP", description: Disabled accounts of people who left (#44) - kept for the retention period }
 
 # WinRM with NTLM gives a network logon without reusable credentials ("double hop"): calls from
 # a DC to ANOTHER DC's services (AD Web Services on 9389, LDAP) run anonymously and fail -
