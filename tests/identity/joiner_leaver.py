@@ -21,6 +21,7 @@ import datetime
 import importlib.util
 import json
 import os
+import re
 import secrets as pysecrets
 import string
 import subprocess
@@ -235,7 +236,9 @@ def main(report_file: str) -> int:
         fh.write(f"- Result: **{len(rows) - failures}/{len(rows)} passed** in {elapsed / 60:.0f} min\n\n")
         fh.write("| | Area | Check | Observed |\n| --- | --- | --- | --- |\n")
         for ok, area, check, value in rows:
-            fh.write(f"| {'✅' if ok else '❌'} | {area} | {check} | {' '.join(str(value).replace('|', '/').split()) or '-'} |\n")
+            cell = " ".join(str(value).replace("|", "/").split()) or "-"
+            cell = re.sub(r"(\S+@\S+)", r"`\1`", cell)  # a UPN is not a link (markdownlint MD034)
+            fh.write(f"| {'✅' if ok else '❌'} | {area} | {check} | {cell} |\n")
     print(f"--- {len(rows) - failures}/{len(rows)} passed in {elapsed / 60:.0f} min - report: {report_file}")
     return 1 if failures else 0
 
