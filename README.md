@@ -31,7 +31,7 @@ Design: [architecture, IP plan and resource budget](docs/architecture.md),
 
 | Test | What it proves | Result | Report |
 | --- | --- | --- | --- |
-| `scripts/fw-policy-test.sh` | Real traffic from probe VMs: inter-VLAN rules, cross-site over the tunnel, WAN exposure, remote-access VPN, traceroute through the tunnel | 58/58 | [policy-test-report](docs/network/policy-test-report.md) |
+| `scripts/fw-policy-test.sh` | Real traffic from probe VMs: inter-VLAN rules, cross-site over the tunnel, the off-site backup path, WAN exposure, remote-access VPN, traceroute through the tunnel | 69/69 | [policy-test-report](docs/network/policy-test-report.md) |
 | `playbooks/ad.yml` gates | dcdiag, SYSVOL, replication, DC locator, topology | pass | [health-report](docs/ad/health-report.md) |
 | `scripts/dhcp-failover-test.sh` | Clients lease from both sites with either DC shut down, then recovery | 42/42 | [failover-test-report](docs/dhcp/failover-test-report.md) |
 | `scripts/fs-access-test.sh` | Real domain users over SMB 3 from both sites: what ABE shows, read and write per share | 16/16 | [access-test-report](docs/fileserver/access-test-report.md) |
