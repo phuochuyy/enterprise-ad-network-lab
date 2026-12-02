@@ -26,9 +26,11 @@ probes:
   br-srv: { name: br-prb01, vm_id: 955, bridge: vmbr20, vlan: 120, ip: 172.17.20.12, gateway: 172.17.20.1 }
   br-usr: { name: br-prb02, vm_id: 956, bridge: vmbr20, vlan: 130, ip: 172.17.30.150, gateway: 172.17.30.1 }
   # Off-site backup copy (hyperv-ha-dr-lab #25): stand-ins with the real addresses of hq-bkp01 (the
-  # Veeam server, source) and br-bkr01 (the Branch hardened repository). Run with those VMs off
-  # (the ad-lab profile); a duplicate address would break the real ones.
+  # Veeam server), hq-bkr01 (the HQ repository, whose Data Mover sends the copy) and br-bkr01 (the
+  # Branch hardened repository). Run with those VMs off (the ad-lab profile); a duplicate address
+  # would break the real ones.
   hq-bkp: { name: hq-prb06, vm_id: 958, bridge: vmbr10, vlan: 20, ip: 172.16.20.51, gateway: 172.16.20.1 }
+  hq-bkr: { name: hq-prb08, vm_id: 960, bridge: vmbr10, vlan: 20, ip: 172.16.20.52, gateway: 172.16.20.1 }
   br-bkr: { name: br-prb03, vm_id: 959, bridge: vmbr20, vlan: 120, ip: 172.17.20.52, gateway: 172.17.20.1 }
   # Outside the sites, on the simulated WAN: an admin laptop on the remote-access VPN (#6), and
   # before the tunnel is up, a stranger on the WAN. Internet DNS for apt (wireguard-tools).
@@ -47,6 +49,7 @@ listen:
   br-srv: { tcp: [22, 53, 88, 389, 445, 3389], udp: [53] }
   br-usr: { tcp: [22, 3389] }
   hq-bkp: {}
+  hq-bkr: {}
   br-bkr: { tcp: [22, 2500, 3300, 6160, 6162] }
   rw: {}
 
@@ -125,7 +128,12 @@ cases:
   - { from: hq-bkp, to: br-bkr, proto: tcp, port: 6160, expect: allow, why: Veeam server to the Branch repository - installer }
   - { from: hq-bkp, to: br-bkr, proto: tcp, port: 2500, expect: allow, why: Backup copy data channel - first port }
   - { from: hq-bkp, to: br-bkr, proto: tcp, port: 3300, expect: allow, why: Backup copy data channel - last port }
-  - { from: hq-bkp, to: br-bkr, proto: tcp, port: 22, expect: deny, why: No SSH from the Veeam server to the repository }
+  # SSH: the network lets the Veeam server through; br-bkr01's own firewall only accepts it during
+  # its deployment window (the repository's hardening test checks that side).
+  - { from: hq-bkp, to: br-bkr, proto: tcp, port: 22, expect: allow, why: Veeam server SSH for the deployment window (host firewall decides) }
+  - { from: hq-srv, to: br-bkr, proto: tcp, port: 22, expect: deny, why: No SSH to the off-site repository from other HQ servers }
+  - { from: hq-bkr, to: br-bkr, proto: tcp, port: 2500, expect: allow, why: Backup copy direct from the HQ repository's Data Mover - first data port }
+  - { from: hq-bkr, to: br-bkr, proto: tcp, port: 22, expect: deny, why: No SSH from the HQ repository (only the Veeam server deploys) }
   - { from: hq-srv, to: br-bkr, proto: tcp, port: 6162, expect: deny, why: Other HQ servers cannot reach the off-site repository }
   - { from: hq-usr, to: br-bkr, proto: tcp, port: 6162, expect: deny, why: HQ users cannot reach the off-site repository }
   - { from: br-usr, to: br-bkr, proto: tcp, port: 6162, expect: deny, why: Branch users cannot reach the off-site repository }

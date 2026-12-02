@@ -36,6 +36,9 @@ opnsense_rules:
   - { iface: WG, proto: UDP, src: HQ_NETS, dst: BR_DCS, port: "67", descr: DHCP requests relayed by hq-fw01 to the Branch DC }
   - { iface: WG, proto: TCP, src: HQ_DCS, dst: BR_DCS, port: PORTS_DHCP_FAILOVER, descr: DHCP failover HQ DC to Branch DC }
   - { iface: WG, proto: TCP, src: HQ_BACKUP_HOSTS, dst: BR_BACKUP_REPO, port: PORTS_VEEAM_REPO, descr: Off-site backup copy from HQ to br-bkr01 }
+  # Veeam deploys its Data Mover over SSH with single-use credentials. br-bkr01's own firewall only
+  # accepts it while its deployment window is open (role hardened_repo, hyperv-ha-dr-lab ADR-0004).
+  - { iface: WG, proto: TCP, src: HQ_VEEAM_SERVER, dst: BR_BACKUP_REPO, port: "22", descr: Veeam deploys to br-bkr01 (window) }
   - { iface: WG, proto: TCP, src: HQ_MGMT_NET, dst: "SERVERS:net", port: PORTS_MGMT, descr: HQ Mgmt to Branch servers }
   - { iface: WG, proto: TCP, src: VPN_RA_POOL, dst: "SERVERS:net", port: PORTS_MGMT, descr: VPN admins to Branch servers }
   - { iface: WG, proto: ICMP, src: HQ_MGMT_NET, dst: BR_NETS, descr: HQ Mgmt ping Branch }
