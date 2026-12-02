@@ -7,6 +7,13 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Guest Wi-Fi (#41, `docs/network/guest-wifi.md`):
+  - VLAN 50 `GUEST` on hq-fw01 (172.16.50.0/24): the Internet and nothing else (destination not RFC1918), DNS from the firewall, DHCP from the firewall's dnsmasq for this VLAN only (DNS off there, Unbound answers).
+  - Captive portal with a voucher database: readable codes (6 + 8 characters, no 0/O, 1/l/I or punctuation), one device per voucher, 30 min idle and 10 h hard limit.
+  - Per-guest bandwidth (10 Mbit/s down, 5 up): the role's shaper pipes take a `mask` (per source or destination address).
+  - The role checks after the reboot that the portal and the guest DHCP server listen.
+  - SOP for reception and IT (`docs/operations/guest-vouchers.md`) and a GUI walkthrough (`docs/demo/guest-wifi.md`).
+  - `scripts/guest-wifi-test.sh`: a probe on the guest VLAN from DHCP through a voucher's whole life, with bandwidth measured against an unshaped company client. The firewall policy test gained a DHCP guest probe and its pre-login cases. Probes can take `ip: dhcp`.
 - Preventive maintenance (#43, `docs/operations/`):
   - `maintenance-plan.md`: daily, weekly, monthly, quarterly and yearly checks for a two-person IT team, each with an owner, a checklist and its evidence, plus a RACI table.
   - `scripts/weekly-health-check.sh`, read-only, collects the weekly evidence from every running host against `health-baseline.yml`:

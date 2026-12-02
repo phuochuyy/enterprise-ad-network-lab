@@ -10,6 +10,7 @@ opnsense_vlans:
   - { tag: 30, name: USERS, ip: 172.16.30.1, prefix: 24 }
   - { tag: 40, name: DMZ, ip: 172.16.40.1, prefix: 24 }
   - { tag: 35, name: PRINTERS, ip: 172.16.35.1, prefix: 24 } # appended: interfaces are optN in this order
+  - { tag: 50, name: GUEST, ip: 172.16.50.1, prefix: 24 } # guest Wi-Fi (#41): the SSID of the access points
 
 opnsense_aliases_site: []
 
@@ -51,6 +52,13 @@ opnsense_rules:
   - { iface: PRINTERS, proto: TCP/UDP, src: "PRINTERS:net", dst: self, port: PORTS_INFRA_UDP, descr: Printers to firewall DNS and NTP }
   - { iface: PRINTERS, proto: TCP, src: "PRINTERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: Printers to Internet web (updates) }
 
+  # Guest Wi-Fi (#41, docs/network/guest-wifi.md): the Internet and nothing else. The captive portal
+  # sits in front of these rules: until a voucher is accepted, only DNS and the login page answer.
+  # Every private address (RFC1918) is out of reach - the company VLANs, the Branch through the
+  # tunnel, the firewall's own GUI - and the default deny drops it.
+  - { iface: GUEST, proto: TCP/UDP, src: "GUEST:net", dst: self, port: "53", descr: Guests to firewall DNS }
+  - { iface: GUEST, proto: any, src: "GUEST:net", dst: RFC1918, dst_not: true, descr: Guests to the Internet only (after the portal login) }
+
   - { iface: DMZ, proto: TCP/UDP, src: "DMZ:net", dst: self, port: "53", descr: DMZ to firewall DNS }
   - { iface: DMZ, proto: TCP, src: "DMZ:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: DMZ to Internet web only }
 
@@ -86,3 +94,27 @@ opnsense_wg_clients:
 
 opnsense_dhcp_relays:
   - { iface: USERS, servers: [172.16.20.11, 172.17.20.11] }
+
+# --- Guest Wi-Fi (#41): DHCP, captive portal with vouchers, a bandwidth share per guest -------------
+opnsense_guest:
+  iface: GUEST
+  dhcp_start: 172.16.50.100
+  dhcp_end: 172.16.50.199 # 100 guests at once
+  lease_s: 14400 # 4 h: a visitor's day without holding addresses overnight
+  voucher_server: Guest vouchers
+  # Read aloud by reception and typed on a phone: the readable alphabet (56 characters, no 0/O,
+  # 1/l/I or punctuation; the default one gave names like "dI\Mijof", measured). 8 characters of it
+  # are about 46 bits: far beyond guessing through the portal while a voucher lives (hours).
+  voucher_simple: true
+  voucher_username_length: 6
+  voucher_password_length: 8
+  idle_timeout_min: 30 # a phone that left the building frees its session
+  hard_timeout_min: 600 # no session longer than a working day, whatever the voucher says
+# Dummynet pipes with a mask: one dynamic pipe per guest address, so each guest gets the rate on
+# its own and one download cannot starve the others (or the company's line).
+opnsense_shaper_pipes:
+  - { name: guest-down, number: 10001, bandwidth: 10, metric: Mbit, mask: dst-ip }
+  - { name: guest-up, number: 10002, bandwidth: 5, metric: Mbit, mask: src-ip }
+opnsense_shaper_rules:
+  - { pipe: guest-down, sequence: 1, iface: GUEST, direction: out, src: [any], dst: [172.16.50.0/24], descr: "Guest download, 10 Mbit/s per guest" }
+  - { pipe: guest-up, sequence: 2, iface: GUEST, direction: in, src: [172.16.50.0/24], dst: [any], descr: "Guest upload, 5 Mbit/s per guest" }

@@ -71,6 +71,8 @@ def main(policy_file: str, report_file: str) -> int:
         # Re-runs against kept probes (KEEP=1): stop listeners of an earlier run first.
         # pkill is exec'd directly (no shell), and pkill never signals itself.
         agent_exec(p["vm_id"], ["pkill", "-f", "/usr/local/bin/fwprobe listen"])
+        if p["ip"] == "dhcp":  # a DHCP client (the guest probe) is only ever a source
+            continue
         lst = policy.get("listen", {}).get(name, {})
         argv = ["/usr/local/bin/fwprobe", "listen", "--bind", p["ip"],
                 "--tcp", ",".join(map(str, lst.get("tcp", []))),

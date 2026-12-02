@@ -64,6 +64,18 @@
       <enabled>enabled</enabled>
       <permitrootlogin>1</permitrootlogin>
     </ssh>
+{% if opnsense_guest is defined %}
+    {# Voucher database for the guest portal (#41): vouchers are generated in the GUI, Services >
+       Captive Portal > Vouchers, and live in /conf/captiveportal_vouchers.db, not in this file. #}
+    <authserver>
+      <refid>{{ ((inventory_hostname ~ '/authserver/vouchers') | to_uuid | replace('-', ''))[:13] }}</refid>
+      <type>voucher</type>
+      <name>{{ opnsense_guest.voucher_server }}</name>
+      <simplePasswords>{{ 1 if opnsense_guest.voucher_simple else 0 }}</simplePasswords>
+      <usernameLength>{{ opnsense_guest.voucher_username_length }}</usernameLength>
+      <passwordLength>{{ opnsense_guest.voucher_password_length }}</passwordLength>
+    </authserver>
+{% endif %}
   </system>
   <interfaces>
     <wan>
@@ -115,6 +127,28 @@
   <unbound>
     <enable>1</enable>
   </unbound>
+{% if opnsense_guest is defined %}
+{# DHCP for the guest VLAN only (#41; company VLANs get their leases from the DCs through the
+   relay). Dnsmasq model 1.0.9: DNS off (port 0, Unbound answers on 53), its own DHCP rules on. #}
+  <dnsmasq version="1.0.9">
+    <enable>1</enable>
+    <interface>{{ ifmap[opnsense_guest.iface] }}</interface>
+    <port>0</port>
+    <dhcp>
+      <fqdn>0</fqdn>
+      <local>0</local>
+      <authoritative>1</authoritative>
+      <default_fw_rules>1</default_fw_rules>
+    </dhcp>
+    <dhcp_ranges uuid="{{ (inventory_hostname ~ '/dhcp-range/guest') | to_uuid }}">
+      <interface>{{ ifmap[opnsense_guest.iface] }}</interface>
+      <start_addr>{{ opnsense_guest.dhcp_start }}</start_addr>
+      <end_addr>{{ opnsense_guest.dhcp_end }}</end_addr>
+      <lease_time>{{ opnsense_guest.lease_s }}</lease_time>
+      <description>Guest Wi-Fi</description>
+    </dhcp_ranges>
+  </dnsmasq>
+{% endif %}
   <nat>
     <outbound>
       <mode>automatic</mode>
@@ -221,6 +255,36 @@
       </destinations>
 {% endfor %}
     </DHCRelay>
+{% if opnsense_guest is defined %}
+{# Guest Wi-Fi (#41): a captive portal zone on the guest VLAN (fields of the CaptivePortal model,
+   26.7, version 1.0.5). disableRules=0: the portal adds its own rules (DNS and the login page for
+   everyone, the rest only for logged-in clients) in front of the interface rules. #}
+    <captiveportal version="1.0.5">
+      <zones>
+        <zone uuid="{{ (inventory_hostname ~ '/cp-zone/guest') | to_uuid }}">
+          <enabled>1</enabled>
+          <zoneid>0</zoneid>
+          <interfaces>{{ ifmap[opnsense_guest.iface] }}</interfaces>
+          <disableRules>0</disableRules>
+          <authservers>{{ opnsense_guest.voucher_server }}</authservers>
+          <roaming>1</roaming>
+          <alwaysSendAccountingReqs>0</alwaysSendAccountingReqs>
+          <authEnforceGroup/>
+          <idletimeout>{{ opnsense_guest.idle_timeout_min }}</idletimeout>
+          <hardtimeout>{{ opnsense_guest.hard_timeout_min }}</hardtimeout>
+          <concurrentlogins>0</concurrentlogins>
+          <certificate/>
+          <servername/>
+          <allowedAddresses/>
+          <allowedMACAddresses/>
+          <extendedPreAuthData>0</extendedPreAuthData>
+          <template/>
+          <description>Guest Wi-Fi</description>
+        </zone>
+      </zones>
+      <templates/>
+    </captiveportal>
+{% endif %}
 {# Traffic shaper (dummynet): fields from OPNsense's TrafficShaper model (26.7, version 1.0.3).
    Required fields are written explicitly; a rule targets its pipe by uuid. #}
 {% if opnsense_shaper_pipes | default([]) %}
@@ -233,7 +297,7 @@
           <bandwidth>{{ p.bandwidth }}</bandwidth>
           <bandwidthMetric>{{ p.metric }}</bandwidthMetric>
           <queue/>
-          <mask>none</mask>
+          <mask>{{ p.mask | default('none') }}</mask>
           <buckets/>
           <scheduler/>
           <codel_enable>0</codel_enable>

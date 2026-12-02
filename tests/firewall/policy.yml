@@ -32,6 +32,10 @@ probes:
   hq-bkp: { name: hq-prb06, vm_id: 958, bridge: vmbr10, vlan: 20, ip: 172.16.20.51, gateway: 172.16.20.1 }
   hq-bkr: { name: hq-prb08, vm_id: 960, bridge: vmbr10, vlan: 20, ip: 172.16.20.52, gateway: 172.16.20.1 }
   br-bkr: { name: br-prb03, vm_id: 959, bridge: vmbr20, vlan: 120, ip: 172.17.20.52, gateway: 172.17.20.1 }
+  # Guest Wi-Fi (#41): a visitor's phone on the guest VLAN. Its address comes from the firewall's
+  # DHCP (ip: dhcp), so it is never a target; DNS too. These cases see it before any login; the
+  # captive portal steps (voucher, Internet, bandwidth, expiry) are tests/firewall/guest.py.
+  hq-gst: { name: hq-prb09, vm_id: 961, bridge: vmbr10, vlan: 50, ip: dhcp, gateway: 172.16.50.1 }
   # Outside the sites, on the simulated WAN: an admin laptop on the remote-access VPN (#6), and
   # before the tunnel is up, a stranger on the WAN. Internet DNS for apt (wireguard-tools).
   rw: { name: hq-prb05, vm_id: 957, bridge: vmbr1, ip: 10.10.10.70, gateway: 10.10.10.1, dns: 1.1.1.1,
@@ -155,3 +159,19 @@ cases:
   - { from: hq-usr, to: hq-fs, proto: tcp, port: 135, expect: allow, why: HQ users to the print server's RPC endpoint mapper }
   - { from: br-usr, to: hq-fs, proto: tcp, port: 135, expect: allow, why: Branch users to the print server's RPC endpoint mapper, through the tunnel }
   - { from: hq-dmz, to: hq-fs, proto: tcp, port: 135, expect: deny, why: DMZ cannot reach the print server }
+  # --- Guest Wi-Fi (#41), before the portal login: DNS and the login page, nothing else ---------
+  - { from: hq-gst, to: fw, proto: udp, port: 53, expect: allow, why: Guests resolve names at the firewall (needed to reach the portal) }
+  - { from: hq-gst, to: fw, proto: tcp, port: 8000, expect: allow, why: Guests reach the captive portal login page }
+  - { from: hq-gst, to: 1.1.1.1, proto: tcp, port: 443, expect: deny, why: No Internet before a voucher is accepted }
+  - { from: hq-gst, to: 1.1.1.1, proto: udp, port: 53, expect: deny, why: No outside DNS (no tunnelling around the portal) }
+  # Not the GUI: until login the portal redirects port 443 of the firewall to its own page (pf rdr
+  # to 127.0.0.1:8000). guest.py proves which page answers, and that 443 is closed after login.
+  - { from: hq-gst, to: fw, proto: tcp, port: 443, expect: allow, why: "Before login, port 443 of the firewall is the captive portal's redirect (not the GUI)" }
+  - { from: hq-gst, to: fw, proto: tcp, port: 22, expect: deny, why: Guests cannot SSH to the firewall }
+  - { from: hq-gst, to: hq-dc, proto: tcp, port: 445, expect: deny, why: Guests never reach the domain controllers }
+  - { from: hq-gst, to: hq-dc, proto: udp, port: 53, expect: deny, why: Guests never use the company DNS }
+  - { from: hq-gst, to: hq-fs, proto: tcp, port: 135, expect: deny, why: Guests never reach the file and print server }
+  - { from: hq-gst, to: hq-srv, proto: tcp, port: 22, expect: deny, why: Guests never reach the Servers VLAN }
+  - { from: hq-gst, to: hq-mgmt, proto: tcp, port: 22, expect: deny, why: Guests never reach the Mgmt VLAN }
+  - { from: hq-gst, to: hq-prn, proto: tcp, port: 9100, expect: deny, why: Guests cannot print to company printers }
+  - { from: hq-gst, to: br-dc, proto: tcp, port: 389, expect: deny, why: Guests never reach the Branch through the tunnel }

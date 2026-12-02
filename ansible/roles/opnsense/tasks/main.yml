@@ -168,3 +168,19 @@
   loop: "{{ opnsense_dhcp_relays }}"
   loop_control:
     label: "{{ item.iface }}"
+
+# Guest Wi-Fi (#41): the portal's web server (8000 + zone id) and dnsmasq's DHCP listen on the
+# guest VLAN's address. Accepted config is not enough: these prove the services started.
+- name: Read listening sockets
+  ansible.builtin.command: sockstat -4l
+  register: opnsense_sockets
+  changed_when: false
+  when: opnsense_guest is defined
+- name: The captive portal and the guest DHCP server listen
+  ansible.builtin.assert:
+    that:
+      - opnsense_sockets.stdout is search(':8000\\s')
+      - opnsense_sockets.stdout is search('dnsmasq.*:67\\s')
+    fail_msg: "portal (:8000) or dnsmasq DHCP (:67) not listening: {{ opnsense_sockets.stdout }}"
+    quiet: true
+  when: opnsense_guest is defined
