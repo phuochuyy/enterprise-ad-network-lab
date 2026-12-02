@@ -13,12 +13,12 @@ Before you record:
 
 | Scene | Where | What to show |
 | --- | --- | --- |
-| 1. The network | OPNsense: **Interfaces → Overview**, then **Firewall → Rules → GUEST** | VLAN 50 `GUEST` 172.16.50.1/24. Two rules: DNS to the firewall, and "any, destination **not** RFC1918". Everything else is dropped |
+| 1. The network | OPNsense: **Interfaces → Overview**, then **Firewall → Rules → GUEST** | VLAN 70 `GUEST` 172.16.70.1/24. Two rules: DNS to the firewall, and "any, destination **not** RFC1918". Everything else is dropped |
 | 2. The portal | **Services → Captive Portal → Administration**, the zone *Guest Wi-Fi* | Interface GUEST, authenticate with *Guest vouchers*, idle 30 min, hard 600 min, no concurrent logins |
 | 3. A batch | **Services → Captive Portal → Vouchers**, Create vouchers: validity 10 h, 3 vouchers, group `demo` | The CSV download: readable codes, no 0/O or 1/l. Say what reception does with them (SOP) |
-| 4. The visitor | Guest probe console: `curl -sI http://example.com` | `302` to `http://172.16.50.1:8000/...`: the login page. `curl -m 5 https://1.1.1.1` fails: no Internet yet |
-| 4. The visitor | `curl -X POST --data-urlencode user=<name> --data-urlencode password=<password> http://172.16.50.1:8000/api/captiveportal/access/logon/0/` (what the login page sends) | `"clientState":"AUTHORIZED"`. `curl -sI https://1.1.1.1` now answers |
-| 5. Still a guest | `nc -vz -w 3 172.16.20.11 445` (the DC), `nc -vz -w 3 172.16.50.1 443` (the GUI) | Both time out: the Internet only |
+| 4. The visitor | Guest probe console: `curl -sI http://example.com` | `302` to `http://172.16.70.1:8000/...`: the login page. `curl -m 5 https://1.1.1.1` fails: no Internet yet |
+| 4. The visitor | `curl -X POST --data-urlencode user=<name> --data-urlencode password=<password> http://172.16.70.1:8000/api/captiveportal/access/logon/0/` (what the login page sends) | `"clientState":"AUTHORIZED"`. `curl -sI https://1.1.1.1` now answers |
+| 5. Still a guest | `nc -vz -w 3 172.16.20.11 445` (the DC), `nc -vz -w 3 172.16.70.1 443` (the GUI) | Both time out: the Internet only |
 | 6. The admin view | OPNsense: **Services → Captive Portal → Sessions** | The session: voucher, IP, MAC, start time. **Disconnect** it, and the probe's `curl https://1.1.1.1` fails again |
 | 7. Bandwidth | **Firewall → Shaper → Pipes** | `guest-down` 10 Mbit/s with mask *destination*, `guest-up` 5 Mbit/s with mask *source*: a share per guest |
 | 8. Proof | GitHub: `docs/network/guest-wifi-test-report.md` | Every step above automated, plus a voucher's expiry and the bandwidth measured against an unshaped client |

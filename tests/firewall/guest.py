@@ -35,7 +35,7 @@ from remote import ssh_key  # noqa: E402
 from run import install_probe  # noqa: E402
 
 FW = "10.10.10.11"
-GW = "172.16.50.1"
+GW = "172.16.70.1"
 PORTAL = f"http://{GW}:8000/api/captiveportal/access"
 PROVIDER = "Guest vouchers"
 VALIDITY_S = 300
@@ -101,8 +101,8 @@ def main(policy_file: str, report_file: str) -> int:
     addr = sh(gst, "ip -4 -o addr show scope global | awk '{print $4}' | head -1")
     route = sh(gst, "ip route show default | awk '{print $3}' | head -1")
     dns = sh(gst, "resolvectl dns 2>/dev/null | grep -oE '([0-9]+\\.){3}[0-9]+' | sort -u | paste -sd,")
-    m = re.match(r"172\.16\.50\.(\d+)/24", addr)
-    record(bool(m) and 100 <= int(m.group(1)) <= 199, "dhcp", "address from the guest range 172.16.50.100-199", addr or "none")
+    m = re.match(r"172\.16\.70\.(\d+)/24", addr)
+    record(bool(m) and 100 <= int(m.group(1)) <= 199, "dhcp", "address from the guest range 172.16.70.100-199", addr or "none")
     record(route == GW and dns == GW, "dhcp", f"gateway and DNS server are the firewall ({GW})", f"gateway {route}, DNS {dns}")
     ip = addr.split("/")[0]
 

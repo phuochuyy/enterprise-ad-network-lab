@@ -1,0 +1,20 @@
+# A firewall VLAN must not take a tag or a subnet that another system uses on the same trunk
+# (opnsense_reserved_vlans): the firewall would join a network that is meant to stay unrouted, and
+# serve DHCP and the guest portal on it. Runs before every render, offline or on the firewall.
+- name: The firewall's VLANs avoid the reserved tags and subnets of its site
+  ansible.builtin.assert:
+    that:
+      - item.prefix == 24 # every lab VLAN is a /24, so the subnet below is exact (CI checks overlaps)
+      - item.tag not in reserved | map(attribute='tag')
+      - subnet not in reserved | map(attribute='subnet')
+    fail_msg: >-
+      VLAN {{ item.tag }} {{ item.name }} ({{ item.ip }}/{{ item.prefix }}) collides with a reserved VLAN:
+      {{ reserved | selectattr('tag', 'equalto', item.tag) | list + reserved | selectattr('subnet', 'equalto', subnet) | list | unique }}
+    quiet: true
+  vars:
+    reserved: "{{ opnsense_reserved_vlans | selectattr('site', 'equalto', opnsense_site) | list }}"
+    subnet: "{{ (item.ip.split('.')[:3] | join('.')) ~ '.0/' ~ item.prefix }}"
+  loop: "{{ opnsense_vlans }}"
+  loop_control:
+    label: "{{ item.tag }} {{ item.name }}"
+  delegate_to: localhost

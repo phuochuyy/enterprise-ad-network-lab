@@ -1,4 +1,7 @@
 # Render config.xml on the control node only - a review step like `terraform plan`.
+- name: Check the VLAN plan
+  ansible.builtin.include_tasks: vlan_plan.yml
+
 - name: Render config.xml locally
   ansible.builtin.template:
     src: config.xml.j2
