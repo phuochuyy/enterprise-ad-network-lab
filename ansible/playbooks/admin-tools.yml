@@ -22,7 +22,7 @@
       - Rsat.FailoverCluster.Management.Tools~~~~0.0.1.0
       - Rsat.FileServices.Tools~~~~0.0.1.0
       - Rsat.ServerManager.Tools~~~~0.0.1.0
-      - Rsat.Print.Management.Tools~~~~0.0.1.0 # Print Management (#39)
+      - Print.Management.Console~~~~0.0.1.0 # Print Management (#39); not Rsat.Print.* on Windows 11 24H2
   tasks:
     - name: RSAT features on demand (downloaded from Windows Update)
       ansible.windows.win_powershell:
