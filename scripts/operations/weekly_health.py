@@ -100,7 +100,8 @@ if (-not $p.pdc) {  # the PDC is the domain's clock: where does it get the time?
     $r.ntp = @{ source = ($st | Select-String 'Source: (.+)').Matches.Groups[1].Value.Trim(); last = $last;
                 age_h = try { [math]::Round(((Get-Date) - [datetime]::Parse($last)).TotalHours, 1) } catch { $null } }
 }
-if (Get-Command Get-DhcpServerv4ScopeStatistics -ErrorAction SilentlyContinue) {
+# The DHCP server, not the cmdlet: RSAT puts the cmdlet on the admin workstation too (br-cl01, measured).
+if (Get-Service DHCPServer -ErrorAction SilentlyContinue) {
     $r.dhcp = @(Get-DhcpServerv4ScopeStatistics | ForEach-Object { @{ scope = "$($_.ScopeId)"; pct = [double]$_.PercentageInUse; free = [int]$_.Free } })
 }
 if ($p.dc) {
