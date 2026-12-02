@@ -116,6 +116,13 @@ def main(policy_file: str, report_file: str) -> int:
     record(code == "000", "before login", "HTTPS to the Internet is dropped", f"https://1.1.1.1 -> {code} (000 = no connection)")
     name = sh(gst, "getent hosts example.com | awk '{print $1}' | head -1")
     record(bool(name), "before login", "DNS answers (so the phone can find the portal)", f"example.com -> {name or 'no answer'}")
+    # Port 443 of the firewall answers before login: the portal redirects it to its own page
+    # (pf rdr to 127.0.0.1:8000, plain HTTP). Prove it is the portal and never the GUI's login.
+    tls = sh(gst, f"curl -sk -o /dev/null --max-time 8 -w '%{{http_code}}' https://{GW}/ || true")
+    page = sh(gst, f"curl -s --max-time 8 http://{GW}:443/ || true")
+    portal, gui = "api/captiveportal/access/logon" in page, "Login | OPNsense" in page
+    record(portal and not gui and tls == "000", "before login", "port 443 of the firewall is the portal page, not the GUI",
+           f"TLS -> {tls} (000 = no TLS server); plain HTTP on 443 -> {'portal page' if portal else 'GUI' if gui else page[:40] or 'nothing'}")
 
     try:
         print("--- 3. voucher and login", flush=True)

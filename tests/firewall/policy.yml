@@ -164,7 +164,9 @@ cases:
   - { from: hq-gst, to: fw, proto: tcp, port: 8000, expect: allow, why: Guests reach the captive portal login page }
   - { from: hq-gst, to: 1.1.1.1, proto: tcp, port: 443, expect: deny, why: No Internet before a voucher is accepted }
   - { from: hq-gst, to: 1.1.1.1, proto: udp, port: 53, expect: deny, why: No outside DNS (no tunnelling around the portal) }
-  - { from: hq-gst, to: fw, proto: tcp, port: 443, expect: deny, why: Guests cannot open the firewall GUI }
+  # Not the GUI: until login the portal redirects port 443 of the firewall to its own page (pf rdr
+  # to 127.0.0.1:8000). guest.py proves which page answers, and that 443 is closed after login.
+  - { from: hq-gst, to: fw, proto: tcp, port: 443, expect: allow, why: "Before login, port 443 of the firewall is the captive portal's redirect (not the GUI)" }
   - { from: hq-gst, to: fw, proto: tcp, port: 22, expect: deny, why: Guests cannot SSH to the firewall }
   - { from: hq-gst, to: hq-dc, proto: tcp, port: 445, expect: deny, why: Guests never reach the domain controllers }
   - { from: hq-gst, to: hq-dc, proto: udp, port: 53, expect: deny, why: Guests never use the company DNS }

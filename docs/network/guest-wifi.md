@@ -59,5 +59,10 @@ hq-fw01 before it can enter the tunnel. The test checks the Branch DC explicitly
 
 - The portal answers a bare `POST` to `.../access/logoff/0/` with its HTML page. A form `POST`
   (what the portal page sends) logs the session out.
+- Before login, port 443 **of the firewall** answers: the portal adds `rdr ... to (self) port https ->
+  127.0.0.1 port 8000`, so a phone that typed the firewall's address lands on the login page. The
+  first policy run expected a timeout there and failed (91/92). The test now proves that what
+  answers is the portal page (plain HTTP, no TLS) and not the GUI, and that 443 is closed after
+  login.
 - Company clients resolve names through the DCs only, so the bandwidth reference (the users'
   probe) gets the download server's address from the guest probe (`curl --resolve`).
