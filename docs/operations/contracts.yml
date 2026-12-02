@@ -1,0 +1,65 @@
+# Contract and vendor register (issue #43, docs/operations/vendor-register.md).
+# The weekly health check warns when a renewal or a notice deadline is within 60 days, and fails
+# when a notice deadline has passed without a decision (the contract renews as it is).
+# Lab data: the vendors are placeholders ("Example ...") and the dates are illustrative.
+contracts:
+  - service: Internet - main line (fibre 300/300 Mbit/s, static IP)
+    vendor: Example ISP A
+    contract: ISP-A-2025-0142
+    start: 2025-03-01
+    renewal: 2027-03-01
+    notice_days: 30
+    sla: "99.5% monthly, 4 h on-site, credit 5% per hour"
+    support: "24/7 NOC +84 28 0000 0001, noc@isp-a.example"
+    owner: IT lead
+    renewal_decision: null
+  - service: "Internet - backup line (ADSL/4G, the second WAN of the firewalls, #42)"
+    vendor: Example ISP B
+    contract: ISP-B-77310
+    start: 2026-01-15
+    renewal: 2027-01-15
+    notice_days: 30
+    sla: "Best effort, next business day"
+    support: "+84 28 0000 0002, support@isp-b.example"
+    owner: IT lead
+    renewal_decision: null
+  - service: Printer service (toner, parts, preventive maintenance every 6 months)
+    vendor: Example Office Equipment Co.
+    contract: MPS-HQ-BR-019
+    start: 2024-07-01
+    renewal: 2027-07-01
+    notice_days: 60
+    sla: "On-site next business day; toner auto-shipped at 20%"
+    support: "service@office-eq.example, +84 28 0000 0003"
+    owner: IT technician
+    renewal_decision: null
+  - service: UPS maintenance (HQ server room, Branch rack; battery test twice a year)
+    vendor: Example Power Services
+    contract: UPS-2026-044
+    start: 2026-02-01
+    renewal: 2027-02-01
+    notice_days: 45
+    sla: "4 h on-site for the server room UPS"
+    support: "+84 28 0000 0004"
+    owner: IT technician
+    renewal_decision: null
+  - service: Microsoft licensing (Windows Server Standard, CALs, Windows Enterprise)
+    vendor: Example Licensing Partner
+    contract: EA-0000-LAB
+    start: 2024-12-01
+    renewal: 2027-12-01
+    notice_days: 90
+    sla: "Licence true-up yearly"
+    support: "licensing@partner.example"
+    owner: IT lead
+    renewal_decision: null
+  - service: Domain name and public DNS
+    vendor: Example Registrar
+    contract: DOM-huylab
+    start: 2023-12-20
+    renewal: 2026-12-20
+    notice_days: 0
+    sla: "Registrar SLA"
+    support: "Registrar portal"
+    owner: IT lead
+    renewal_decision: renew (auto-renew on, card on file; checked 2026-12-03)

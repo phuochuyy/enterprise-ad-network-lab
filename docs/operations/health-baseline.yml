@@ -1,0 +1,53 @@
+# What "healthy" means for the weekly health check (issue #43, docs/operations/maintenance-plan.md).
+# scripts/weekly-health-check.sh compares the machines with this file. A change here is a reviewed
+# pull request: loosening a threshold or accepting an admin is a decision with a name on it.
+thresholds:
+  disk_free_pct: { warn: 20, fail: 10 } # every fixed volume, the Proxmox storages, the printer containers
+  days_since_patch: { warn: 35, fail: 60 } # newest installed update; the monthly window is the 2nd Tuesday + rings
+  cert_days_left: { warn: 30, fail: 0 } # LocalMachine\My on the Windows hosts
+  time_offset_s: { warn: 1, fail: 60 } # against the PDC; Kerberos refuses at 300 s
+  stale_account_days: 90 # enabled user with no logon for this long (new accounts get the same grace)
+  leaver_retention_days: 90 # docs/identity/offboarding.md: then deleted in the monthly clean-up
+  dhcp_in_use_pct: { warn: 80, fail: 95 } # leases in use per scope (docs/runbooks/dhcp-exhaustion.md)
+  print_job_age_min: 60 # a job older than this is stuck (docs/runbooks/printing.md, B)
+  restore_verify_days: 7 # newest restore verification of repo 2 (docs/backup/verify-history.md)
+  report_age_days: { compliance: 31, software_inventory: 7 }
+  contract_warn_days: 60 # renewal or notice deadline this close: act now
+
+# Services that must be running, by inventory group.
+services:
+  domain_controllers: [NTDS, DNS, Netlogon, Kdc, W32Time, DFSR]
+  print_servers: [Spooler, LanmanServer]
+  member_servers: [LanmanServer]
+  workstations: [W32Time]
+
+# dcdiag tests run ON each DC (/s:localhost): a test that binds to another DC fails with "error 5"
+# over WinRM (no credential delegation, measured), so RidManager runs on the RID master only.
+dcdiag_tests: [Advertising, FsmoCheck, MachineAccount, NetLogons, Replications, Services, SysVolCheck, KccEvent]
+
+# Privileged groups: exactly these members. Anything else is a finding, whoever added it.
+privileged_groups:
+  Domain Admins: [Administrator, G-Tier0-Admins]
+  Enterprise Admins: [Administrator]
+  Schema Admins: [Administrator]
+  G-Tier0-Admins: [t0.admin01]
+  Administrators: # builtin, on the DCs = admin of every DC (Tier 0)
+    - Administrator
+    - Domain Admins
+    - Enterprise Admins
+    # Veeam Agent backs up the DC and must deploy and run there (hyperv-ha-dr-lab ADR-0004). That
+    # makes it Tier 0: its password is a 32-character secret known to Veeam only.
+    - svc-veeam-agent
+
+# Accounts allowed a password that never expires, with the reason.
+password_never_expires:
+  svc-veeam-hv: Service account (Veeam Hyper-V), rotated by the backup runbook; not a person
+  svc-veeam-agent: Service account (Veeam Agent), rotated by the backup runbook; not a person
+  u.finance01: Lab test user (tests/gpo, tests/fileserver); not a person
+  u.sales01: Lab test user; not a person
+  u.manager01: Lab test user; not a person
+  u.it01: Lab test user; not a person
+  u.locktest: Lab test user of the lockout test; not a person
+
+# Accounts the stale-account review leaves out (built in, or used by automation only).
+stale_exempt: [Administrator, krbtgt, Guest, svc-veeam-hv, svc-veeam-agent]
