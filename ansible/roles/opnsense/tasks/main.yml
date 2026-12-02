@@ -1,6 +1,9 @@
 # Converge one OPNsense firewall to the config rendered from inventory.
 # In band (SSH on the WAN address) whenever possible; a fresh clone has no WAN address yet, so it
 # is first given one out of band through the QEMU guest agent (bootstrap.yml).
+- name: Check the VLAN plan
+  ansible.builtin.include_tasks: vlan_plan.yml
+
 - name: Check whether the firewall answers SSH on its WAN address
   ansible.builtin.wait_for:
     host: "{{ ansible_host }}"

@@ -15,6 +15,15 @@ opnsense_wan_gateway: 10.10.10.1 # Proxmox host NAT
 # (docs/rca/2026-11-30-forest-clock-drift.md).
 opnsense_timeservers: ["{{ opnsense_wan_gateway }}", 0.opnsense.pool.ntp.org]
 
+# VLANs that other systems use on the same Proxmox trunks, never routed by a firewall. The role
+# refuses a firewall VLAN with one of these tags or subnets on that site's trunk (#41 first took
+# 50 for the guests, the iSCSI-A fabric of the companion repo); tests/firewall/test_vlan_plan.py
+# checks the same in CI, and docs/architecture.md lists them.
+opnsense_reserved_vlans:
+  - { site: HQ, tag: 50, subnet: 172.16.50.0/24, owner: hyperv-ha-dr-lab, use: iSCSI fabric A }
+  - { site: HQ, tag: 51, subnet: 172.16.51.0/24, owner: hyperv-ha-dr-lab, use: iSCSI fabric B }
+  - { site: HQ, tag: 60, subnet: 172.16.60.0/24, owner: hyperv-ha-dr-lab, use: live migration and cluster }
+
 # Aliases both sites use. type: host | network | port
 opnsense_aliases_common:
   - { name: ADMIN_HOST, type: host, content: ["{{ admin_host }}"], description: Proxmox host - automation and admin access }

@@ -71,6 +71,8 @@ jobs:
       - run: python -m unittest discover -s tests/identity -v
       - run: python -m unittest discover -s tests/clients -v
       - run: python -m unittest discover -s tests/operations -v
+      # The VLAN plan against the trunk VLANs the companion repo reserves (#41 follow-up).
+      - run: python -m unittest discover -s tests/firewall -p "test_*.py" -v
 
   packer-validate:
     name: packer-validate

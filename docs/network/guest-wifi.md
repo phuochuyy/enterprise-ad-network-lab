@@ -5,7 +5,7 @@ voucher from reception, each guest gets a bandwidth share, and a voucher stops w
 
 | | |
 | --- | --- |
-| Network | VLAN 50 `GUEST`, 172.16.50.0/24 on hq-fw01 (the SSID of the access points maps to it) |
+| Network | VLAN 70 `GUEST`, 172.16.70.0/24 on hq-fw01 (the SSID of the access points maps to it) |
 | Config | `opnsense_guest`, the GUEST rules and the shaper pipes in [host_vars/hq-fw01.yml](../../ansible/inventory/host_vars/hq-fw01.yml) |
 | SOP | [Guest vouchers: reception and IT](../operations/guest-vouchers.md) |
 | Proof | `scripts/guest-wifi-test.sh` → [guest-wifi-test-report.md](guest-wifi-test-report.md); the pre-login cases in `scripts/fw-policy-test.sh` |
@@ -16,12 +16,12 @@ voucher from reception, each guest gets a bandwidth share, and a voucher stops w
 ```mermaid
 sequenceDiagram
     participant P as Visitor's phone
-    participant F as hq-fw01 (GUEST, 172.16.50.1)
+    participant F as hq-fw01 (GUEST, 172.16.70.1)
     participant I as Internet
     P->>F: DHCP
-    F-->>P: 172.16.50.100-199, gateway and DNS = 172.16.50.1, 4 h lease
+    F-->>P: 172.16.70.100-199, gateway and DNS = 172.16.70.1, 4 h lease
     P->>F: http://any-site/
-    F-->>P: 302 to the portal http://172.16.50.1:8000
+    F-->>P: 302 to the portal http://172.16.70.1:8000
     P->>F: voucher name + password (from reception)
     F-->>P: AUTHORIZED (session: voucher, IP, MAC)
     P->>I: anything public, 10 Mbit/s down / 5 up
@@ -47,15 +47,23 @@ hq-fw01 before it can enter the tunnel. The test checks the Branch DC explicitly
 
 ## What the lab cannot show, and production needs
 
-- **Access points**: the SSID mapped to VLAN 50, with **client isolation** on, so guests cannot
+- **Access points**: the SSID mapped to VLAN 70, with **client isolation** on, so guests cannot
   reach each other's phones. Client isolation is an AP setting, and the lab has no AP.
 - **HTTPS on the portal**: the login page is served over HTTP on port 8000, so a voucher crosses
   an open guest Wi-Fi in clear. Production gives the zone a certificate and a server name (the
   issuing CA of #35 can sign it), or uses WPA2/3 with a password printed on the voucher card.
-- **Branch**: the same pattern on br-fw01 (VLAN 150, 172.17.50.0/24) when the Branch gets guests.
+- **Branch**: the same pattern on br-fw01 (VLAN 170, 172.17.70.0/24) when the Branch gets guests.
 - **Retention of the portal log**: who was online when, kept as long as local law requires.
 
 ## Measured while building it
+
+- The first version put the guests on **VLAN 50, 172.16.50.0/24**: the iSCSI-A fabric of the
+  companion repo `hyperv-ha-dr-lab`, on the same HQ trunk (`vmbr10`), and listed as reserved in
+  the architecture table. With that repo's VMs running, hq-fw01 would have joined an unrouted
+  storage network and served DHCP and the portal on it. The Hyper-V VMs were off, so nothing
+  collided. Guests moved to VLAN 70, and the plan is now checked: `opnsense_reserved_vlans`
+  (group_vars/firewalls.yml) is refused by the role before every render, and
+  `tests/firewall/test_vlan_plan.py` (CI) checks overlaps, the architecture table and the probes.
 
 - The portal answers a bare `POST` to `.../access/logoff/0/` with its HTML page. A form `POST`
   (what the portal page sends) logs the session out.

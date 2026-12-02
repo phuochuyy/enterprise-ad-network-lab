@@ -1,6 +1,7 @@
 # Branch firewall - docs/architecture.md. Same rule format as hq-fw01.yml.
 opnsense_wan_ip: 10.10.10.12
 
+opnsense_site: Branch # for opnsense_reserved_vlans (group_vars/firewalls.yml)
 opnsense_vlans:
   - { tag: 120, name: SERVERS, ip: 172.17.20.1, prefix: 24 }
   - { tag: 130, name: USERS, ip: 172.17.30.1, prefix: 24 }

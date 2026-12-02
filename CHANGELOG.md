@@ -8,8 +8,9 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 ### Added
 
 - Guest Wi-Fi (#41, `docs/network/guest-wifi.md`):
-  - VLAN 50 `GUEST` on hq-fw01 (172.16.50.0/24): the Internet and nothing else (destination not RFC1918), DNS from the firewall, DHCP from the firewall's dnsmasq for this VLAN only (DNS off there, Unbound answers).
+  - VLAN 70 `GUEST` on hq-fw01 (172.16.70.0/24): the Internet and nothing else (destination not RFC1918), DNS from the firewall, DHCP from the firewall's dnsmasq for this VLAN only (DNS off there, Unbound answers).
   - Captive portal with a voucher database: readable codes (6 + 8 characters, no 0/O, 1/l/I or punctuation), one device per voucher, 30 min idle and 10 h hard limit.
+  - The VLAN plan is checked: `opnsense_reserved_vlans` lists the VLANs the companion repo uses on the HQ trunk (iSCSI 50 and 51, live migration 60). The role refuses a firewall VLAN on one of them before every render, and `tests/firewall/test_vlan_plan.py` (CI) checks overlaps, the architecture table and the probe VLANs. The first version of this change used VLAN 50 (the iSCSI-A fabric); it never collided, because the Hyper-V VMs were off.
   - Per-guest bandwidth (10 Mbit/s down, 5 up): the role's shaper pipes take a `mask` (per source or destination address).
   - The role checks after the reboot that the portal and the guest DHCP server listen.
   - SOP for reception and IT (`docs/operations/guest-vouchers.md`) and a GUI walkthrough (`docs/demo/guest-wifi.md`).

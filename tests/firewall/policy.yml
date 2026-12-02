@@ -35,7 +35,7 @@ probes:
   # Guest Wi-Fi (#41): a visitor's phone on the guest VLAN. Its address comes from the firewall's
   # DHCP (ip: dhcp), so it is never a target; DNS too. These cases see it before any login; the
   # captive portal steps (voucher, Internet, bandwidth, expiry) are tests/firewall/guest.py.
-  hq-gst: { name: hq-prb09, vm_id: 961, bridge: vmbr10, vlan: 50, ip: dhcp, gateway: 172.16.50.1 }
+  hq-gst: { name: hq-prb09, vm_id: 961, bridge: vmbr10, vlan: 70, ip: dhcp, gateway: 172.16.70.1 }
   # Outside the sites, on the simulated WAN: an admin laptop on the remote-access VPN (#6), and
   # before the tunnel is up, a stranger on the WAN. Internet DNS for apt (wireguard-tools).
   rw: { name: hq-prb05, vm_id: 957, bridge: vmbr1, ip: 10.10.10.70, gateway: 10.10.10.1, dns: 1.1.1.1,

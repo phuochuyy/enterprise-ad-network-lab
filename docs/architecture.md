@@ -46,9 +46,10 @@ route summary per site is enough and addresses are readable at a glance.
 | HQ | 30 | Users | 172.16.30.0/24 | .1 | .100–.199 | Served by DC DHCP failover pair, relay on firewall |
 | HQ | 35 | Printers | 172.16.35.0/24 | .1 | — | Static IPs. Jobs from the print server only (#39, [print design](print/README.md)) |
 | HQ | 40 | DMZ | 172.16.40.0/24 | .1 | — | Reserved for published services |
-| HQ | 50 | Guest | 172.16.50.0/24 | .1 | firewall (dnsmasq, .100–.199) | Visitors' Wi-Fi: Internet only, after a voucher login on the captive portal; 10/5 Mbit/s per guest (#41, [guest Wi-Fi](network/guest-wifi.md)) |
-| HQ | 50 | Storage | 172.16.50.0/24 | — | — | Reserved: iSCSI (companion repo `hyperv-ha-dr-lab`), not routed |
+| HQ | 50 | iSCSI A | 172.16.50.0/24 | — | — | Reserved: storage fabric of the companion repo `hyperv-ha-dr-lab`, not routed (`opnsense_reserved_vlans`) |
+| HQ | 51 | iSCSI B | 172.16.51.0/24 | — | — | Reserved: the second storage fabric, not routed |
 | HQ | 60 | Live migration | 172.16.60.0/24 | — | — | Reserved: Hyper-V cluster, not routed |
+| HQ | 70 | Guest | 172.16.70.0/24 | .1 | firewall (dnsmasq, .100–.199) | Visitors' Wi-Fi: Internet only, after a voucher login on the captive portal; 10/5 Mbit/s per guest (#41, [guest Wi-Fi](network/guest-wifi.md)) |
 | Branch | 120 | Servers | 172.17.20.0/24 | .1 | — | Static IPs only |
 | Branch | 130 | Users | 172.17.30.0/24 | .1 | .100–.199 | DHCP relay to both DCs |
 | Branch | 135 | Printers | 172.17.35.0/24 | .1 | — | Static IPs. Jobs from the HQ print server only, through the tunnel |

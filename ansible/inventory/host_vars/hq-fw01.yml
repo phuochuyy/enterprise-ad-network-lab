@@ -4,13 +4,16 @@
 # Anything not passed here is dropped by the default deny rule (and logged).
 opnsense_wan_ip: 10.10.10.11
 
+opnsense_site: HQ # for opnsense_reserved_vlans (group_vars/firewalls.yml)
 opnsense_vlans:
   - { tag: 10, name: MGMT, ip: 172.16.10.1, prefix: 24 }
   - { tag: 20, name: SERVERS, ip: 172.16.20.1, prefix: 24 }
   - { tag: 30, name: USERS, ip: 172.16.30.1, prefix: 24 }
   - { tag: 40, name: DMZ, ip: 172.16.40.1, prefix: 24 }
   - { tag: 35, name: PRINTERS, ip: 172.16.35.1, prefix: 24 } # appended: interfaces are optN in this order
-  - { tag: 50, name: GUEST, ip: 172.16.50.1, prefix: 24 } # guest Wi-Fi (#41): the SSID of the access points
+  # Guest Wi-Fi (#41): the SSID of the access points. Not 50: that is iSCSI-A of hyperv-ha-dr-lab on the
+  # same trunk (opnsense_reserved_vlans).
+  - { tag: 70, name: GUEST, ip: 172.16.70.1, prefix: 24 }
 
 opnsense_aliases_site: []
 
@@ -98,8 +101,8 @@ opnsense_dhcp_relays:
 # --- Guest Wi-Fi (#41): DHCP, captive portal with vouchers, a bandwidth share per guest -------------
 opnsense_guest:
   iface: GUEST
-  dhcp_start: 172.16.50.100
-  dhcp_end: 172.16.50.199 # 100 guests at once
+  dhcp_start: 172.16.70.100
+  dhcp_end: 172.16.70.199 # 100 guests at once
   lease_s: 14400 # 4 h: a visitor's day without holding addresses overnight
   voucher_server: Guest vouchers
   # Read aloud by reception and typed on a phone: the readable alphabet (56 characters, no 0/O,
@@ -116,5 +119,5 @@ opnsense_shaper_pipes:
   - { name: guest-down, number: 10001, bandwidth: 10, metric: Mbit, mask: dst-ip }
   - { name: guest-up, number: 10002, bandwidth: 5, metric: Mbit, mask: src-ip }
 opnsense_shaper_rules:
-  - { pipe: guest-down, sequence: 1, iface: GUEST, direction: out, src: [any], dst: [172.16.50.0/24], descr: "Guest download, 10 Mbit/s per guest" }
-  - { pipe: guest-up, sequence: 2, iface: GUEST, direction: in, src: [172.16.50.0/24], dst: [any], descr: "Guest upload, 5 Mbit/s per guest" }
+  - { pipe: guest-down, sequence: 1, iface: GUEST, direction: out, src: [any], dst: [172.16.70.0/24], descr: "Guest download, 10 Mbit/s per guest" }
+  - { pipe: guest-up, sequence: 2, iface: GUEST, direction: in, src: [172.16.70.0/24], dst: [any], descr: "Guest upload, 5 Mbit/s per guest" }

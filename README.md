@@ -18,7 +18,7 @@ commits its report. There are no screenshots.
 | VMs | Terraform module `pve-vm` (unit-tested), lab environment with VLAN-aware site trunks | `terraform/` |
 | Network | hq-fw01 / br-fw01: VLANs per site, deny-by-default rules, config as code, sanitized exports | role `opnsense`, [ADR-0004](docs/adr/0004-firewall-config-as-code.md) |
 | VPN | Site-to-site WireGuard (PSK) and remote access for admins | [ADR-0005](docs/adr/0005-site-to-site-and-remote-access-vpn.md) |
-| Guest Wi-Fi | VLAN 50 on hq-fw01: Internet only (every private address denied), captive portal with readable vouchers that expire, DHCP from the firewall, 10/5 Mbit/s per guest, voucher SOP for reception | [design](docs/network/guest-wifi.md), [SOP](docs/operations/guest-vouchers.md) |
+| Guest Wi-Fi | VLAN 70 on hq-fw01: Internet only (every private address denied), captive portal with readable vouchers that expire, DHCP from the firewall, 10/5 Mbit/s per guest, voucher SOP for reception | [design](docs/network/guest-wifi.md), [SOP](docs/operations/guest-vouchers.md) |
 | Identity | Forest `corp.huylab.internal`: hq-dc01 (HQ) and br-dc01 (Branch), sites and subnets, AD-integrated DNS, tiered OUs, health gates | role `ad_ds` |
 | DHCP | Load-balance failover pair on both DCs, relay on both firewalls, reservations | role `dhcp` |
 | Files | hq-fs01: domain DFS namespace `\\corp.huylab.internal\Shares`, access-based enumeration, AGDLP groups | roles `ad_identities`, `file_server` |
