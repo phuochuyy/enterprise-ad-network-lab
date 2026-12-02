@@ -70,6 +70,7 @@ jobs:
       - run: pip install pyyaml==6.0.2
       - run: python -m unittest discover -s tests/identity -v
       - run: python -m unittest discover -s tests/clients -v
+      - run: python -m unittest discover -s tests/operations -v
 
   packer-validate:
     name: packer-validate

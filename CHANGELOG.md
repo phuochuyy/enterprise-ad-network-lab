@@ -7,6 +7,20 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Preventive maintenance (#43, `docs/operations/`):
+  - `maintenance-plan.md`: daily, weekly, monthly, quarterly and yearly checks for a two-person IT team, each with an owner, a checklist and its evidence, plus a RACI table.
+  - `scripts/weekly-health-check.sh`, read-only, collects the weekly evidence from every running host against `health-baseline.yml`:
+    - capacity: volumes, Proxmox storages, printer containers, DHCP scopes;
+    - Active Directory: dcdiag and replication, run on each DC;
+    - patch age and pending reboots;
+    - required services, unexpected shutdowns and disk errors;
+    - print queues, and the print server reaching each printer;
+    - firewall gateways, and time against the PDC (and the PDC's own NTP source);
+    - certificates, exact admin group membership, the account review, report ages and contract deadlines.
+
+    Each row names its checklist item. The report goes to `weekly-health-report.md`, with one history row per run.
+  - `--prove-detection`: a disabled probe account added to Domain Admins makes the check FAIL; the probe is then removed.
+  - Contract and vendor register (`contracts.yml`, `vendor-register.md`) with notice deadlines. Unit tests for the rules, the baseline and the register run in CI (`tests/operations`). GUI walkthrough in `docs/demo/maintenance.md`.
 - Client software deployment and inventory (#40, `docs/clients/`):
   - `playbooks/software.yml` (role `software`): the approved catalogue in `group_vars/workstations.yml` (Chrome, Acrobat Reader, 7-Zip, LibreOffice) is installed machine-wide and upgraded by winget, run as SYSTEM. Packages moved to `software_retired` are uninstalled. Decisions are made on winget's documented exit codes.
   - Inventory `docs/clients/software-inventory.md`, from the Uninstall registry keys of the machine and of every user profile (hives loaded when the user is not signed in). It flags unapproved software and catalogue packages that are missing.
