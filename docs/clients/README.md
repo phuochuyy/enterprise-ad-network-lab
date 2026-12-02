@@ -76,6 +76,8 @@ The client CIS baseline disables App Installer (18.10.18.1) and the winget comma
 
 ## Measured while building it
 
+- First run on br-cl01: the four packages (about 1 GB of downloads) installed in about 15 minutes.
+  A run with nothing to change takes about 20 seconds.
 - `winget.exe` as SYSTEM exits with `0xC0000135` (DLL not found). It is an MSIX app, and its C++
   runtime (the `Microsoft.VCLibs.140.00.UWPDesktop` framework) is only on the path of users who have
   App Installer registered. The role puts that folder first on `PATH`, and calls `winget.exe` by
