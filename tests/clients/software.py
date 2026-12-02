@@ -54,7 +54,9 @@ def playbook(extra: dict | None = None) -> tuple[int, int, str, float]:
         argv += ["-e", f"@{fh.name}"]
     started = time.time()
     try:
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=3600)
+        # One line per result (ansible.cfg prints YAML, which wraps the "Changes" message).
+        env = dict(os.environ, ANSIBLE_CALLBACK_RESULT_FORMAT="json")
+        r = subprocess.run(argv, capture_output=True, text=True, timeout=3600, env=env)
     finally:
         os.unlink(fh.name)
     recap = re.search(rf"^{HOST}\s+: ok=\d+\s+changed=(\d+)", r.stdout, re.M)
