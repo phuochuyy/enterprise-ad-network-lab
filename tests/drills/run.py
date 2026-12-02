@@ -313,7 +313,8 @@ def printer_offline(d: Drill) -> None:
         d.record(not new, "recovery", "nothing was left to print, and the cancelled job never prints",
                  f"{len(new)} job(s) arrived")
     jobs, secs = d.until(lambda: queued(q), lambda v: v == [], 120, 5)
-    d.record(secs is not None, "recovery", f"{q} queue empty again", ", ".join(jobs) if isinstance(jobs, list) else str(jobs))
+    d.record(secs is not None, "recovery", f"{q} queue empty again",
+             (", ".join(jobs) or "empty") if isinstance(jobs, list) else str(jobs))
     d.event(f"printer back; outage lasted {restored - stopped:.0f} s")
 
 
@@ -358,7 +359,7 @@ def main(scenario: str, report_file: str) -> int:
             fh.write(f"| {t} | {text} |\n")
         fh.write("\n## Checks\n\n| | Phase | Check | Observed |\n| --- | --- | --- | --- |\n")
         for ok, phase, check, observed in d.rows:
-            fh.write(f"| {'✅' if ok else '❌'} | {phase} | {check} | {' '.join(observed.replace('|', '/').split())} |\n")
+            fh.write(f"| {'✅' if ok else '❌'} | {phase} | {check} | {' '.join(observed.replace('|', '/').split()) or '-'} |\n")
     print(f"--- {passed}/{len(d.rows)} passed in {total / 60:.0f} min - report: {report_file}")
     return 1 if d.failures else 0
 

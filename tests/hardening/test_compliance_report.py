@@ -30,6 +30,16 @@ class ScopeTest(unittest.TestCase):
         passed, accepted, open_, _ = cr.classify([row("5.2.1")], [exc], "member", host="hq-hv01")
         self.assertEqual((len(accepted), len(open_)), (0, 1))
 
+    def test_not_hosts(self):
+        # The spooler is "not installed" on every server but the print server, where a failing
+        # 5.2.2 must not vanish as N/A: it is an accepted exception there (#39).
+        na = [{"ids": ["5.2.2"], "scope": "servers", "not_hosts": ["hq-fs01"]}]
+        exc = [{"ids": ["5.2.2"], "scope": "member", "hosts": ["hq-fs01"]}]
+        self.assertTrue(cr.not_applicable(row("5.2.2"), "member", na, "hq-hv01"))
+        self.assertFalse(cr.not_applicable(row("5.2.2"), "member", na, "hq-fs01"))
+        _, accepted, open_, _ = cr.classify([row("5.2.2")], exc, "member", na, host="hq-fs01")
+        self.assertEqual((len(accepted), len(open_)), (1, 0))
+
     def test_role(self):
         self.assertEqual(cr.host_role("hq-dc01", {"hq-dc01"}, {"br-cl01"}), "dc")
         self.assertEqual(cr.host_role("br-cl01", {"hq-dc01"}, {"br-cl01"}), "client")

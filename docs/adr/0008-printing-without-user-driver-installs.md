@@ -9,7 +9,7 @@
 The company needs one printer per site. Users must get the right printers at logon with no admin
 rights. The CIS baseline is already in force (#33). It sets four relevant things:
 
-- the spooler is off on member servers (5.2.1), and they refuse client connections (18.7.1);
+- the spooler is off on member servers (5.2.1, 5.2.2), and they refuse client connections (18.7.1);
 - only administrators may install printer drivers (`RestrictDriverInstallationToAdministrators=1`,
   18.7.10, Microsoft's default since KB5005652);
 - the client warns and asks for elevation on Point and Print driver installs (18.7.12/13);

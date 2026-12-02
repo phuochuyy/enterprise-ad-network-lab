@@ -107,7 +107,7 @@ down its own host, not the spooler and every queue with it.
 
 ## The print server is the one host that runs the spooler
 
-The CIS member baseline turns the spooler off (5.2.1) and refuses client connections (18.7.1) on
+The CIS member baseline turns the spooler off (5.2.1, 5.2.2) and refuses client connections (18.7.1) on
 every member server. A print server needs both. GPO `CORP-C-PrintServer`:
 
 - is filtered to the group `G-PrintServers` (only `hq-fs01$` is a member) and linked **first** on

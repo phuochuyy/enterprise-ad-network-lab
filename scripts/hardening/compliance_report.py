@@ -35,8 +35,11 @@ def host_role(host: str, dcs: set, clients: set) -> str:
 
 
 def applies(exc: dict, role: str, host: str = "") -> bool:
-    """scope: all | servers (dc + member) | dc | member | client; hosts: only these hosts."""
+    """scope: all | servers (dc + member) | dc | member | client; hosts: only these hosts;
+    not_hosts: every host of the scope but these."""
     if exc.get("hosts") and host not in exc["hosts"]:
+        return False
+    if host and host in exc.get("not_hosts", []):
         return False
     scope = exc.get("scope", "all")
     return scope == "all" or scope == role or (scope == "servers" and role in ("dc", "member"))

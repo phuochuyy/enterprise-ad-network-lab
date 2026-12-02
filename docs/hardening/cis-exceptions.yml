@@ -6,7 +6,8 @@
 # IDs are those of the finding list of the host's OS (servers and the client use different
 # numbering). scope: all | servers (DCs and members) | dc | member | client. hosts: [names] limits
 # an entry to those hosts; the tier GPO then keeps the CIS value and an override GPO deviates on
-# those hosts only (the print server, #39).
+# those hosts only (the print server, #39). not_hosts: [names] excludes hosts from an entry (the
+# report only: a GPO cannot leave out one host of a tier).
 tool_version: HardeningKitty v.0.9.4
 lists:
   Servers: CIS Microsoft Windows Server 2022 Benchmark v4.0.0 (Member Server profile, plus the DC-only items)
@@ -154,11 +155,12 @@ not_applicable:
     reason: Domain controller setting (ROCA-vulnerable Windows Hello for Business keys); the list has no marker.
   - ids: [5.1.2, 5.2.2]
     scope: servers
+    not_hosts: [hq-fs01]
     reason: >-
       The Print Spooler is not installed on the Server Core hosts (no such service, measured);
-      the registry items 5.1.1 / 5.2.1 keep it disabled if it ever appears. On the print server
-      hq-fs01 it is installed and runs (entry below).
-  - ids: [5.2.1, 18.7.1]
+      the registry items 5.1.1 / 5.2.1 keep it disabled if it ever appears. Not on the print
+      server hq-fs01, where it is installed and runs (exception 5.2.1/5.2.2/18.7.1).
+  - ids: [5.2.1, 5.2.2, 18.7.1]
     scope: member
     hosts: [hq-fs01]
     reason: >-
