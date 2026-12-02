@@ -36,8 +36,8 @@ Design: [architecture, IP plan and resource budget](docs/architecture.md),
 
 | Test | What it proves | Result | Report |
 | --- | --- | --- | --- |
-| `scripts/fw-policy-test.sh` | Real traffic from probe VMs: inter-VLAN rules, cross-site over the tunnel, the off-site backup path, printers reachable only from the print server, WAN exposure, remote-access VPN, traceroute through the tunnel | 79/79 | [policy-test-report](docs/network/policy-test-report.md) |
-| `scripts/guest-wifi-test.sh` | A guest probe through DHCP and the captive portal: redirected and offline before login, a wrong voucher refused, Internet after login but still no DC, file server, firewall, printer or Branch, per-guest bandwidth against an unshaped client, logout and voucher expiry | 24/24 | [guest-wifi-test-report](docs/network/guest-wifi-test-report.md) |
+| `scripts/fw-policy-test.sh` | Real traffic from probe VMs: inter-VLAN rules, cross-site over the tunnel, the off-site backup path, printers reachable only from the print server, guest Wi-Fi before login, remote-access VPN, traceroute through the tunnel | 92/92 | [policy-test-report](docs/network/policy-test-report.md) |
+| `scripts/guest-wifi-test.sh` | A guest probe through DHCP and the captive portal: redirected and offline before login, a wrong voucher refused, Internet after login but still no DC, file server, firewall, printer or Branch, per-guest bandwidth against an unshaped client, logout and voucher expiry | 25/25 | [guest-wifi-test-report](docs/network/guest-wifi-test-report.md) |
 | `playbooks/ad.yml` gates | dcdiag, SYSVOL, replication, DC locator, topology | pass | [health-report](docs/ad/health-report.md) |
 | `scripts/dhcp-failover-test.sh` | Clients lease from both sites with either DC shut down, then recovery | 42/42 | [failover-test-report](docs/dhcp/failover-test-report.md) |
 | `scripts/fs-access-test.sh` | Real domain users over SMB 3 from both sites: what ABE shows, read and write per share | 16/16 | [access-test-report](docs/fileserver/access-test-report.md) |
