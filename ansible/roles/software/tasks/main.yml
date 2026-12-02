@@ -1,0 +1,80 @@
+# Approved software (issue #40): the catalogue in group_vars/workstations.yml, installed machine-wide
+# and upgraded by winget, retired packages removed; then the machine's software inventory.
+# Runs as SYSTEM (playbooks/software.yml): installers need it, and no user profile is involved.
+- name: Catalogue installed and current, retired packages removed (winget)
+  ansible.windows.win_powershell:
+    parameters:
+      CatalogJson: "{{ software_catalog | map(attribute='id') | list | to_json }}"
+      RetiredJson: "{{ software_retired | map(attribute='id') | list | to_json }}"
+    script: |
+      param([string]$CatalogJson, [string]$RetiredJson)
+      $ErrorActionPreference = 'Stop'
+      $ProgressPreference = 'SilentlyContinue'
+      {{ lookup('ansible.builtin.file', 'Winget.ps1') }}
+      Initialize-Winget
+      $Ansible.Changed = $false
+      $done = @()
+      $agree = @('--exact', '--accept-source-agreements', '--accept-package-agreements', '--silent')
+      foreach ($id in @($CatalogJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          if (-not (Test-WingetInstalled $id)) {
+              $r = Invoke-Winget (@('install', '--id', $id, '--source', 'winget', '--scope', 'machine') + $agree)
+              if ($r.Code -ne 0) { throw "install $id failed: $($r.Hex) $($r.Tail)" }
+              $done += "installed $id"; $Ansible.Changed = $true
+          } else {
+              $r = Invoke-Winget (@('upgrade', '--id', $id, '--source', 'winget') + $agree)
+              if ($r.Code -eq 0) { $done += "upgraded $id"; $Ansible.Changed = $true }
+              elseif ($r.Code -ne $WingetNoUpgrade) { throw "upgrade $id failed: $($r.Hex) $($r.Tail)" }
+          }
+      }
+      foreach ($id in @($RetiredJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          if (Test-WingetInstalled $id) {
+              $r = Invoke-Winget @('uninstall', '--id', $id, '--exact', '--accept-source-agreements', '--silent')
+              if ($r.Code -ne 0) { throw "uninstall $id failed: $($r.Hex) $($r.Tail)" }
+              $done += "removed $id"; $Ansible.Changed = $true
+          }
+      }
+      $done
+  register: software_converge
+
+- name: Changes
+  ansible.builtin.debug:
+    msg: "{{ software_converge.output | default([]) | join(', ') or 'no change' }}"
+
+# Everything installed, whoever installed it: the Uninstall keys, the source "Apps" and inventory
+# agents read. Machine-wide (64- and 32-bit), and per user: a standard user can install some
+# programs for themselves without admin rights (winget --scope user, many installers), so each
+# profile's hive is read too - loaded with reg.exe when the user is not signed in. Updates and
+# components (SystemComponent, ParentKeyName) are left out.
+- name: Software inventory
+  ansible.windows.win_powershell:
+    depth: 4 # the default (2) turns each program into the string "@{name=...}" (measured)
+    script: |
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      $sub = 'Software\Microsoft\Windows\CurrentVersion\Uninstall'
+      function Read-Uninstall([string[]]$Paths, [string]$Scope) {
+          Get-ItemProperty $Paths -ErrorAction SilentlyContinue |
+              Where-Object { $_.DisplayName -and $_.SystemComponent -ne 1 -and -not $_.ParentKeyName } |
+              ForEach-Object { [pscustomobject]@{ name = $_.DisplayName.Trim(); version = [string]$_.DisplayVersion;
+                                                  publisher = [string]$_.Publisher; scope = $Scope } }
+      }
+      $apps = @(Read-Uninstall @("HKLM:\$sub\*", "HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\*") 'machine')
+      $profiles = Get-CimInstance Win32_UserProfile | Where-Object { -not $_.Special -and $_.SID -like 'S-1-5-21-*' }
+      foreach ($p in $profiles) {
+          $user = Split-Path $p.LocalPath -Leaf
+          if ($p.Loaded) {
+              $apps += @(Read-Uninstall "Registry::HKEY_USERS\$($p.SID)\$sub\*" "user $user")
+          } elseif (Test-Path (Join-Path $p.LocalPath 'NTUSER.DAT')) {
+              $mount = "LabInventory_$($p.SID)"
+              & reg.exe load "HKU\$mount" (Join-Path $p.LocalPath 'NTUSER.DAT') 2>&1 | Out-Null
+              if ($LASTEXITCODE -eq 0) {
+                  try { $apps += @(Read-Uninstall "Registry::HKEY_USERS\$mount\$sub\*" "user $user") }
+                  finally { [gc]::Collect(); [gc]::WaitForPendingFinalizers(); & reg.exe unload "HKU\$mount" 2>&1 | Out-Null }
+              }
+          }
+      }
+      $os = Get-CimInstance Win32_OperatingSystem
+      $ubr = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion').UBR
+      @{ os = $os.Caption; build = "$($os.BuildNumber).$ubr"; collected = (Get-Date).ToUniversalTime().ToString('yyyy-MM-ddTHH:mm:ssZ');
+         profiles = @($profiles).Count; software = @($apps | Sort-Object scope, name, version -Unique) }
+  register: software_inventory

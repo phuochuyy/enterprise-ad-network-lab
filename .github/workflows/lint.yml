@@ -69,6 +69,7 @@ jobs:
       # The joiner/leaver catalog against the inventory (#44): reads YAML.
       - run: pip install pyyaml==6.0.2
       - run: python -m unittest discover -s tests/identity -v
+      - run: python -m unittest discover -s tests/clients -v
 
   packer-validate:
     name: packer-validate
