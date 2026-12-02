@@ -207,7 +207,9 @@ def main(policy_file: str, report_file: str) -> int:
         fh.write(f"- Result: **{len(rows) - failures}/{len(rows)} passed** in {elapsed / 60:.0f} min\n\n")
         fh.write("| | Area | Check | Observed |\n| --- | --- | --- | --- |\n")
         for ok, area, check_, value in rows:
-            fh.write(f"| {'✅' if ok else '❌'} | {area} | {check_} | {' '.join(str(value).replace('|', '/').split()) or '-'} |\n")
+            observed = " ".join(str(value).replace("|", "/").split()) or "-"
+            observed = re.sub(r"(https?://\S+)", r"`\1`", observed)  # markdownlint MD034: no bare URLs
+            fh.write(f"| {'✅' if ok else '❌'} | {area} | {check_} | {observed} |\n")
     print(f"--- {len(rows) - failures}/{len(rows)} passed in {elapsed / 60:.0f} min - report: {report_file}")
     return 1 if failures else 0
 
