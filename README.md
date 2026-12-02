@@ -40,7 +40,7 @@ Design: [architecture, IP plan and resource budget](docs/architecture.md),
 | `scripts/linux-join-test.sh` | Real SSH logons with the AD password: logon and sudo by group, Kerberos SSO to SSH and SMB | 18/18 | [join-test-report](docs/linux/join-test-report.md) |
 | `scripts/drill.sh dc-failure` | hq-dc01 (PDC, all FSMO roles) goes down: what keeps working, detection, recovery | see report | [drill](docs/runbooks/drills/dc-failure.md) |
 | `scripts/drill.sh vpn-down` | The site-to-site tunnel drops: each site keeps working on its own, then converges | see report | [drill](docs/runbooks/drills/vpn-down.md) |
-| `scripts/drill.sh printer-offline` | A printer goes dark: jobs wait, the other printer keeps printing, a stale job is cancelled, the queue survives a spooler restart, the waiting job prints by itself | 11/11 | [drill](docs/runbooks/drills/printer-offline.md) |
+| `scripts/drill.sh printer-offline` | A printer goes dark: jobs wait, the other printer keeps printing, a stale job is cancelled, a spooler restart clears it, and every job still queued prints by itself (a restart can lose a waiting job: measured 1 in 6) | 11/11 | [drill](docs/runbooks/drills/printer-offline.md) |
 
 `scripts/test-all.sh` runs every suite above in order (about 40 min) and regenerates the reports:
 it is the release check, and its log is attached to each release.

@@ -67,10 +67,16 @@ during the outage): one dead printer does not block the server.
    keeps retrying a dead printer (measured: one drill run deleted it at once, the next one left
    it in `Deleting`).
 2. Still listed as `Deleting`, or the queue does not move: restart the spooler (C.1). A job marked
-   `Deleting` is gone after the restart. Queued jobs are spool files on disk and survive it, and
-   they print when the printer answers (measured in the drill). A restart does not throw away
-   the users' work.
-3. A job that never leaves *Printing* when the printer is reachable points to the driver.
+   `Deleting` is always gone after the restart. Queued jobs are spool files on disk and usually
+   survive it: measured, 5 of 6 restarts kept every waiting job. The one that lost a job came right
+   after a cancel stuck in `Deleting`, and it left an orphan spool file the spooler no longer
+   listed. So **after every restart, run `Get-PrintJob` again** and tell the owners of the jobs that
+   are gone to print again. Do not promise that nothing is lost.
+3. Orphans: with **every queue empty** (`Get-Printer | Where-Object JobCount -gt 0` returns
+   nothing), stop the spooler, delete the files in `C:\Windows\System32\spool\PRINTERS`, and start
+   it again. A few 0-byte `PP*.TMP` files may stay locked by another process. They are harmless
+   and go at the next reboot.
+4. A job that never leaves *Printing* when the printer is reachable points to the driver.
    Driver isolation keeps a crashing driver in its own `PrintIsolationHost.exe`. Look for driver
    errors in `PrintService/Admin`.
 
