@@ -1,0 +1,16 @@
+{
+  "_comment": "Joiners (#44): what a job role and a site give. Groups only: shares, drives and printers follow from them (AGDLP). Checked against the inventory by tests/identity/test_catalog.py.",
+  "domain_dn": "DC=corp,DC=huylab,DC=internal",
+  "upn_suffix": "corp.huylab.internal",
+  "leavers_ou": "OU=Leavers,OU=CORP",
+  "sites": {
+    "HQ": { "group": "G-Staff-HQ", "ou": "OU=Users,OU=HQ,OU=CORP", "office": "HQ" },
+    "Branch": { "group": "G-Staff-Branch", "ou": "OU=Users,OU=Branch,OU=CORP", "office": "Branch" }
+  },
+  "roles": {
+    "Sales": { "department": "Sales", "groups": ["G-Sales"] },
+    "Finance": { "department": "Finance", "groups": ["G-Finance"] },
+    "Manager": { "department": "Management", "groups": ["G-Management"] },
+    "IT": { "department": "IT", "groups": ["G-IT-Admins"], "privileged": true }
+  }
+}

@@ -7,6 +7,11 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Joiners and leavers (#44, `docs/identity/`):
+  - `scripts/identity/Onboard-User.ps1`: the account in the site's Users OU with the groups of a job role and site from `job-roles.json` (drives and printers follow), a one-time password that must be changed, and the ticket in the description. Vietnamese names become ASCII logon names (`Trần Thị Bình` -> `binh.tran`). A privileged role needs `-ApprovedBy`, and an existing employee ID is refused. `-WhatIf` dry run.
+  - `scripts/identity/Offboard-User.ps1`: records the groups and OU in the notes (the undo), disables the account, sets a random password, removes every group, and moves the account to the new `OU=Leavers`. Tier 0 accounts and a second run are refused. `-WhatIf` dry run.
+  - SOPs for HR and IT, with the hardware handover and what a disabled account does not stop (open sessions, issued tickets); GUI walkthrough `docs/demo/joiners-leavers.md`.
+  - `scripts/joiner-leaver-test.sh`, end to end on the lab: dry runs, the account, the first password change through the Ctrl+Alt+Del API as SYSTEM, a real logon with drives, printer and a page printed, then the leaver refused at logon. The catalog is checked against the inventory in CI (`tests/identity`).
 - Printing (#39, ADR-0008, `docs/print/`): `playbooks/print.yml`, idempotent.
   - Print server on hq-fs01: Type 4 class-driver queues (isolated), shared and published in AD. Print permission per printer goes to a DL group (AGDLP, new site groups `G-Staff-HQ` and `G-Staff-Branch`). Auditing is on (event 307).
   - One printer per site in new Printers VLANs 35 and 135. The printers are emulated: unprivileged LXC containers (VMIDs 251/252, 128 MB) that accept raw 9100 jobs and record each one. Only the print server may send them jobs.
