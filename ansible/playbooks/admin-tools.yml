@@ -8,11 +8,13 @@
 - name: Admin tools on the workstation
   hosts: br-cl01
   gather_facts: false
-  # DISM fails with a COMException when Add-WindowsCapability runs in a WinRM network logon; as
-  # SYSTEM (runas through the become plugin) it downloads and installs the features normally.
+  # DISM fails with a COMException when Add-WindowsCapability runs in a WinRM network logon. Through
+  # become (runas) the task gets a full logon and DISM downloads and installs the features normally.
+  # It runs as the domain admin: ansible_become_user in group_vars/workstations.yml wins over a
+  # play's become_user (measured during #40: whoami = corp\administrator). Only a play's vars
+  # beat group_vars - playbooks/software.yml uses that for SYSTEM.
   become: true
   become_method: ansible.builtin.runas
-  become_user: SYSTEM
   vars:
     admin_tools_capabilities:
       - Rsat.ActiveDirectory.DS-LDS.Tools~~~~0.0.1.0

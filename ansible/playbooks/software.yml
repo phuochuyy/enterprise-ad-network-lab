@@ -1,0 +1,50 @@
+# Approved software on the clients and the software inventory (issue #40, docs/clients/README.md).
+# Run: scripts/ansible.sh playbooks/software.yml
+- name: Approved software on the workstations
+  hosts: workstations
+  gather_facts: false
+  become: true
+  vars:
+    # SYSTEM, not the domain admin of group_vars/workstations.yml: winget installs machine-wide and
+    # must not depend on a user profile. A play's vars win over group_vars; become_user would not.
+    ansible_become_user: SYSTEM
+  roles:
+    - software
+
+- name: Software inventory report
+  hosts: localhost
+  gather_facts: false
+  vars:
+    software_build: "{{ playbook_dir }}/../build/software"
+    first: "{{ groups['workstations'] | first }}"
+  tasks:
+    - name: Inventory folder
+      ansible.builtin.file:
+        path: "{{ software_build }}"
+        state: directory
+        mode: "0755"
+
+    - name: One file per machine
+      ansible.builtin.copy:
+        content: "{{ hostvars[item].software_inventory.output[0] | to_nice_json }}"
+        dest: "{{ software_build }}/{{ item }}.json"
+        mode: "0644"
+      loop: "{{ groups['workstations'] }}"
+      when: hostvars[item].software_inventory is defined
+
+    - name: The catalogue the machines are compared with
+      ansible.builtin.copy:
+        content: "{{ {'catalog': hostvars[first].software_catalog, 'retired': hostvars[first].software_retired,
+                      'baseline': hostvars[first].software_baseline} | to_nice_json }}"
+        dest: "{{ software_build }}/catalog.json"
+        mode: "0644"
+
+    - name: Write docs/clients/software-inventory.md
+      ansible.builtin.command:
+        argv:
+          - "{{ ansible_playbook_python }}"
+          - -I
+          - "{{ playbook_dir }}/../../scripts/clients/software_inventory.py"
+          - "{{ software_build }}"
+          - "{{ playbook_dir }}/../../docs/clients/software-inventory.md"
+      changed_when: true

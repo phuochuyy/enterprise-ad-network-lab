@@ -39,6 +39,20 @@ exceptions:
       Updates are installed by the ring-based patch pipeline (playbooks/patch.yml, #34; the
       client is the pilot ring), not by a scheduled automatic install.
 
+  - ids: [18.10.18.1, 18.10.18.7]
+    scope: client
+    reason: >-
+      Standard software is installed and kept current by winget, run by Ansible as SYSTEM
+      (playbooks/software.yml, #40). Both settings, when disabled, block winget for every account,
+      SYSTEM included (measured: 0x8A15003A). Compensating controls: users are not local
+      administrators, so machine-wide installs stay with IT; the source is the community winget
+      repository only (manifests carry the installer's SHA-256); the other App Installer items
+      (hash override, local archive malware scan override, Store certificate pinning bypass,
+      ms-appinstaller protocol, experimental features) stay disabled; and the software inventory
+      flags anything outside the approved catalogue, including per-user installs, which a
+      standard user could already run from the browser (docs/clients/software-inventory.md). CIS
+      Level 2.
+
   - ids: [18.5.1, 2.3.7.5, 2.3.7.6]
     scope: client
     reason: >-

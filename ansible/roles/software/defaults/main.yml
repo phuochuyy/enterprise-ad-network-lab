@@ -1,0 +1,4 @@
+# Set in group_vars/workstations.yml (the approved catalogue); empty here so the role is explicit.
+software_catalog: []
+software_retired: []
+software_baseline: []

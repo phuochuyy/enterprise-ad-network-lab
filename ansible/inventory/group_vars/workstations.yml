@@ -10,3 +10,40 @@ ansible_become_password: "{{ lab_secrets.admin_password }}"
 
 # Services the patch gates require running before and after patching (playbooks/patch.yml).
 health_services: [Dhcp, LanmanWorkstation]
+
+# Approved software catalogue (issue #40, playbooks/software.yml, docs/clients/README.md).
+# Installed machine-wide by winget (community source) and upgraded to the latest version on every
+# run: browsers and readers are attack surface, so they track the vendor's security fixes. The
+# pilot patch ring (br-cl01) is where a bad version shows first.
+#   id:      the winget package id (winget search <name>)
+#   display: regex for the program's name in "Apps" / the Uninstall registry key: the inventory
+#            uses it to tell catalogue software from unapproved software
+# To retire a package: move it to software_retired. The next run uninstalls it everywhere, and it
+# stays there until no machine has it (the inventory shows that).
+software_catalog:
+  - id: Google.Chrome
+    name: Google Chrome
+    purpose: "Browser for the web applications (Edge stays, it is part of Windows)"
+    display: "^Google Chrome$"
+  - id: Adobe.Acrobat.Reader.64-bit
+    name: Adobe Acrobat Reader
+    purpose: "PDF reader (delivery notes, drawings, supplier documents)"
+    display: "^Adobe Acrobat"
+  - id: 7zip.7zip
+    name: 7-Zip
+    purpose: "Archives (zip, 7z) from suppliers"
+    display: "^7-Zip "
+  - id: TheDocumentFoundation.LibreOffice
+    name: LibreOffice
+    purpose: "Opens Office documents and spreadsheets (no Microsoft 365 licence in the lab)"
+    display: "^LibreOffice "
+software_retired: []
+# Part of Windows, the hypervisor or the lab's management: listed in the inventory, not flagged.
+software_baseline:
+  - "^Microsoft Edge"
+  - "^Microsoft Update Health Tools$"
+  - "^Microsoft OneDrive$" # Windows installs it for each user at their first sign-in
+  - "^Microsoft Visual C\\+\\+ .*Redistributable" # runtime pulled in by catalogue packages (seen after #40's first run)
+  - "^QEMU guest agent$"
+  - "^Virtio-win-driver-installer$"
+  - "^Cloudbase-Init "
