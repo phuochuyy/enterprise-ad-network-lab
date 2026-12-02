@@ -18,6 +18,7 @@ commits its report. There are no screenshots.
 | VMs | Terraform module `pve-vm` (unit-tested), lab environment with VLAN-aware site trunks | `terraform/` |
 | Network | hq-fw01 / br-fw01: VLANs per site, deny-by-default rules, config as code, sanitized exports | role `opnsense`, [ADR-0004](docs/adr/0004-firewall-config-as-code.md) |
 | VPN | Site-to-site WireGuard (PSK) and remote access for admins | [ADR-0005](docs/adr/0005-site-to-site-and-remote-access-vpn.md) |
+| Guest Wi-Fi | VLAN 50 on hq-fw01: Internet only (every private address denied), captive portal with readable vouchers that expire, DHCP from the firewall, 10/5 Mbit/s per guest, voucher SOP for reception | [design](docs/network/guest-wifi.md), [SOP](docs/operations/guest-vouchers.md) |
 | Identity | Forest `corp.huylab.internal`: hq-dc01 (HQ) and br-dc01 (Branch), sites and subnets, AD-integrated DNS, tiered OUs, health gates | role `ad_ds` |
 | DHCP | Load-balance failover pair on both DCs, relay on both firewalls, reservations | role `dhcp` |
 | Files | hq-fs01: domain DFS namespace `\\corp.huylab.internal\Shares`, access-based enumeration, AGDLP groups | roles `ad_identities`, `file_server` |
@@ -36,6 +37,7 @@ Design: [architecture, IP plan and resource budget](docs/architecture.md),
 | Test | What it proves | Result | Report |
 | --- | --- | --- | --- |
 | `scripts/fw-policy-test.sh` | Real traffic from probe VMs: inter-VLAN rules, cross-site over the tunnel, the off-site backup path, printers reachable only from the print server, WAN exposure, remote-access VPN, traceroute through the tunnel | 79/79 | [policy-test-report](docs/network/policy-test-report.md) |
+| `scripts/guest-wifi-test.sh` | A guest probe through DHCP and the captive portal: redirected and offline before login, a wrong voucher refused, Internet after login but still no DC, file server, firewall, printer or Branch, per-guest bandwidth against an unshaped client, logout and voucher expiry | 24/24 | [guest-wifi-test-report](docs/network/guest-wifi-test-report.md) |
 | `playbooks/ad.yml` gates | dcdiag, SYSVOL, replication, DC locator, topology | pass | [health-report](docs/ad/health-report.md) |
 | `scripts/dhcp-failover-test.sh` | Clients lease from both sites with either DC shut down, then recovery | 42/42 | [failover-test-report](docs/dhcp/failover-test-report.md) |
 | `scripts/fs-access-test.sh` | Real domain users over SMB 3 from both sites: what ABE shows, read and write per share | 16/16 | [access-test-report](docs/fileserver/access-test-report.md) |

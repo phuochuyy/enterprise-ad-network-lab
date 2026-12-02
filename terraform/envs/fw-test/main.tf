@@ -23,10 +23,11 @@ module "probe" {
   network_devices = [{ bridge = each.value.bridge, vlan_id = try(each.value.vlan, null) }]
 
   cloud_init = {
-    type        = "nocloud"
-    ipv4_cidr   = "${each.value.ip}/24"
+    type = "nocloud"
+    # ip: dhcp (the guest probe, #41): address, gateway and DNS all come from the network's DHCP.
+    ipv4_cidr   = each.value.ip == "dhcp" ? "dhcp" : "${each.value.ip}/24"
     gateway     = each.value.gateway
-    dns_servers = [try(each.value.dns, each.value.gateway)]
+    dns_servers = each.value.ip == "dhcp" ? [] : [try(each.value.dns, each.value.gateway)]
     username    = "ansible"
     ssh_keys    = var.lab_ssh_public_key == "" ? [] : [trimspace(var.lab_ssh_public_key)]
   }

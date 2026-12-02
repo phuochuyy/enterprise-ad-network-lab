@@ -1,0 +1,63 @@
+# Guest Wi-Fi (issue #41)
+
+Visitors, drivers and personal phones get **the Internet and nothing else**. Access needs a
+voucher from reception, each guest gets a bandwidth share, and a voucher stops working on its own.
+
+| | |
+| --- | --- |
+| Network | VLAN 50 `GUEST`, 172.16.50.0/24 on hq-fw01 (the SSID of the access points maps to it) |
+| Config | `opnsense_guest`, the GUEST rules and the shaper pipes in [host_vars/hq-fw01.yml](../../ansible/inventory/host_vars/hq-fw01.yml) |
+| SOP | [Guest vouchers: reception and IT](../operations/guest-vouchers.md) |
+| Proof | `scripts/guest-wifi-test.sh` → [guest-wifi-test-report.md](guest-wifi-test-report.md); the pre-login cases in `scripts/fw-policy-test.sh` |
+| Walkthrough | [docs/demo/guest-wifi.md](../demo/guest-wifi.md) |
+
+## How a guest gets on
+
+```mermaid
+sequenceDiagram
+    participant P as Visitor's phone
+    participant F as hq-fw01 (GUEST, 172.16.50.1)
+    participant I as Internet
+    P->>F: DHCP
+    F-->>P: 172.16.50.100-199, gateway and DNS = 172.16.50.1, 4 h lease
+    P->>F: http://any-site/
+    F-->>P: 302 to the portal http://172.16.50.1:8000
+    P->>F: voucher name + password (from reception)
+    F-->>P: AUTHORIZED (session: voucher, IP, MAC)
+    P->>I: anything public, 10 Mbit/s down / 5 up
+    Note over F: logout, 30 min idle, 10 h, or the voucher's validity ends: the session is cut
+```
+
+## Design
+
+| Decision | Why |
+| --- | --- |
+| **Own VLAN, firewall as its only gateway** | The company VLANs stay one firewall hop away, and that hop allows nothing towards them |
+| **Allowed: any public destination; denied: every RFC1918 address** | Phones need more than web ports (mail, push, VPNs, QUIC). Private addresses cover the company VLANs, the Branch through the tunnel, the WAN segment and the firewall's own GUI and SSH. Pre-login and post-login denials are both tested |
+| **DHCP and DNS from the firewall** | The company DHCP runs on the DCs (relayed), and guests must not talk to the DCs. Dnsmasq serves only `GUEST` (DNS off, `port 0`), and Unbound on the firewall resolves for guests. No outside DNS before login, so a resolver cannot be used to tunnel around the portal |
+| **Captive portal with vouchers** | No shared Wi-Fi password that spreads and never changes. A voucher is personal, starts on first use, and expires. The portal's log ties a session to a voucher and a MAC address, and the reception log ties the voucher to a visitor |
+| **Readable vouchers (6 + 8 characters, no 0/O, 1/l/I or punctuation)** | They are read aloud and typed on phones. The default alphabet produced names like `dI\Mijof` (measured). Eight characters of the readable alphabet are about 46 bits: far beyond guessing through the portal while a voucher lives |
+| **One device per voucher, 30 min idle, 10 h hard limit** | A voucher handed on is a voucher shared. A phone that left the building frees its session. Nothing runs overnight on a day voucher |
+| **10 Mbit/s down, 5 up, per guest** | Dummynet pipes with a per-address mask: each guest gets its own share, so one download cannot starve the others or the factory's line |
+| **The portal adds its own rules** (`disableRules=0`) | Before login only DNS and the login page answer. The interface rules apply after it |
+
+The guest network sits inside HQ's supernet (172.16.0.0/16), which br-fw01 trusts for AD traffic
+through the tunnel. That is safe because a guest packet to any private address is dropped at
+hq-fw01 before it can enter the tunnel. The test checks the Branch DC explicitly.
+
+## What the lab cannot show, and production needs
+
+- **Access points**: the SSID mapped to VLAN 50, with **client isolation** on, so guests cannot
+  reach each other's phones. Client isolation is an AP setting, and the lab has no AP.
+- **HTTPS on the portal**: the login page is served over HTTP on port 8000, so a voucher crosses
+  an open guest Wi-Fi in clear. Production gives the zone a certificate and a server name (the
+  issuing CA of #35 can sign it), or uses WPA2/3 with a password printed on the voucher card.
+- **Branch**: the same pattern on br-fw01 (VLAN 150, 172.17.50.0/24) when the Branch gets guests.
+- **Retention of the portal log**: who was online when, kept as long as local law requires.
+
+## Measured while building it
+
+- The portal answers a bare `POST` to `.../access/logoff/0/` with its HTML page. A form `POST`
+  (what the portal page sends) logs the session out.
+- Company clients resolve names through the DCs only, so the bandwidth reference (the users'
+  probe) gets the download server's address from the guest probe (`curl --resolve`).
