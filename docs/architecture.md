@@ -44,11 +44,13 @@ route summary per site is enough and addresses are readable at a glance.
 | HQ | 10 | Mgmt | 172.16.10.0/24 | .1 | — | Firewall/hypervisor management, admin jump host |
 | HQ | 20 | Servers | 172.16.20.0/24 | .1 | — | Static IPs only |
 | HQ | 30 | Users | 172.16.30.0/24 | .1 | .100–.199 | Served by DC DHCP failover pair, relay on firewall |
+| HQ | 35 | Printers | 172.16.35.0/24 | .1 | — | Static IPs. Jobs from the print server only (#39, [print design](print/README.md)) |
 | HQ | 40 | DMZ | 172.16.40.0/24 | .1 | — | Reserved for published services |
 | HQ | 50 | Storage | 172.16.50.0/24 | — | — | Reserved: iSCSI (companion repo `hyperv-ha-dr-lab`), not routed |
 | HQ | 60 | Live migration | 172.16.60.0/24 | — | — | Reserved: Hyper-V cluster, not routed |
 | Branch | 120 | Servers | 172.17.20.0/24 | .1 | — | Static IPs only |
 | Branch | 130 | Users | 172.17.30.0/24 | .1 | .100–.199 | DHCP relay to both DCs |
+| Branch | 135 | Printers | 172.17.35.0/24 | .1 | — | Static IPs. Jobs from the HQ print server only, through the tunnel |
 | VPN | — | Site-to-site | 172.31.255.0/30 | — | — | hq-fw01 .1, br-fw01 .2 |
 | VPN | — | Remote access | 172.31.0.0/24 | — | — | WireGuard road-warrior peers |
 
@@ -60,9 +62,11 @@ route summary per site is enough and addresses are readable at a glance.
 | br-fw01 | 102 | Branch | 10.10.10.12 / 172.17.x.1 | OPNsense, WireGuard |
 | hq-dc01 | 201 | HQ | 172.16.20.11 | AD DS, DNS, DHCP (failover primary), PDC emulator |
 | br-dc01 | 202 | Branch | 172.17.20.11 | AD DS, DNS, DHCP (failover partner) |
-| hq-fs01 | 211 | HQ | 172.16.20.21 | File server, DFS-N; iSCSI target later |
+| hq-fs01 | 211 | HQ | 172.16.20.21 | File server, DFS-N, print server ([printing](print/README.md)); iSCSI target later |
 | hq-lnx01 | 221 | HQ | 172.16.20.61 | Ubuntu member server (realmd/sssd) |
 | br-cl01 | 231 | Branch | DHCP | Windows 11 client |
+| hq-prn01 | 251 | HQ | 172.16.35.50 | Network printer (emulated: LXC, raw TCP 9100) |
+| br-prn01 | 252 | Branch | 172.17.35.50 | Network printer (emulated: LXC, raw TCP 9100) |
 | hq-adm01 | 241 | HQ | 172.16.10.10 | Admin jump host (optional, not built in v1.0: the Proxmox host is the admin host) |
 
 Reserved for companion repos: `3xx` Hyper-V/Veeam (`hyperv-ha-dr-lab`), `4xx` monitoring/ITSM (`infra-monitoring-itsm-lab`).

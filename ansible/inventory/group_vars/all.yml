@@ -24,6 +24,12 @@ ad_role_groups:
   - { name: G-Management, description: Managers (read access to department shares) }
   - { name: G-IT-Admins, description: IT administrators }
 
+# Where people work (issue #39): every user is in the group of their site (the site attribute of
+# the user below), so site-bound resources - the printer near them - follow the site.
+ad_site_groups:
+  HQ: { name: G-Staff-HQ, description: Staff based at HQ }
+  Branch: { name: G-Staff-Branch, description: Staff based at the Branch office }
+
 # Test users for the access tests (password: secrets.json ad_test_user_password).
 ad_test_users:
   - { name: u.finance01, given: Finance, surname: User01, site: HQ, groups: [G-Finance] }
@@ -46,6 +52,35 @@ fs_shares:
   - { name: Sales, description: Sales department, rw: [G-Sales], ro: [G-Management] }
   - { name: IT, description: IT department, rw: [G-IT-Admins], ro: [] }
   - { name: Public, description: Company-wide read-only documents, rw: [G-IT-Admins], ro: [Domain Users] }
+
+# Printing (issue #39, docs/print/README.md): one print server, one printer per site. The
+# printers are emulated network printers (role print_device) in each site's Printers VLAN.
+# print = role groups that may print (DL-PRN-<name>-Print holds them); default_for = role groups
+# for which it is the default printer. Everyone else cannot even connect to it.
+print_server: "{{ groups['print_servers'] | first }}"
+print_server_fqdn: "{{ print_server }}.{{ ad_domain }}"
+# Inbox Type 4 class driver: present on Server 2022 and Windows 11, nothing to download from a
+# vendor, and a Type 4 driver is never copied from the server to the clients.
+print_driver: Microsoft PCL6 Class Driver
+# Clients reach the spooler with RPC over TCP (CIS 18.7.3/18.7.5): the endpoint mapper on 135, then
+# a dynamic port (measured: 49872). The print server's dynamic RPC range is narrowed to these 100
+# ports (GPO CORP-C-PrintServer, Rpc\Internet, KB154596), so the firewalls open 135 + this range
+# instead of 49152-65535. The spooler's own "RPC over TCP port" policy is ignored by Server 2022
+# 20348.2113 (measured: set to 49100 and to 49200, the spooler still took a dynamic port).
+print_rpc_ports: { first: 49100, last: 49199 }
+printers:
+  - name: HQ-PRN01
+    ip: 172.16.35.50
+    location: HQ/Production office
+    comment: Production office printer (HQ)
+    print: [G-Staff-HQ, G-Management]
+    default_for: [G-Staff-HQ]
+  - name: BR-PRN01
+    ip: 172.17.35.50
+    location: Branch/Office
+    comment: Branch office printer
+    print: [G-Staff-Branch, G-Management]
+    default_for: [G-Staff-Branch]
 
 # Patch management (issue #34, playbooks/patch.yml). Windows Update categories installed; the
 # gates retry this often after a reboot before they fail (services, replication and DHCP

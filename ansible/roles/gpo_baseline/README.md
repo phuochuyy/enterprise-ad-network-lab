@@ -7,7 +7,7 @@ GPO baseline for the lab domain (issue #9), applied on the forest root DC by
 | --- | --- | --- |
 | Password and lockout (12+ chars, complexity, history 24, 90 days, lockout 5 / 15 min) | domain | `Set-ADDefaultDomainPasswordPolicy` (the Default Domain Policy) |
 | `CORP-U-DriveMaps`: P: Public for all; F: Finance, S: Sales, I: IT by group | linked to OU=CORP, user side | Group Policy Preferences `Drives.xml` with item-level targeting by group SID |
-| `CORP-C-WorkstationBaseline`: deny all removable storage, no privacy screen or first-logon animation | Workstations OUs, computer side | `Set-GPRegistryValue` |
+| `CORP-C-WorkstationBaseline`: deny all removable storage, no privacy screen or first-logon animation, always wait for the network at logon (current groups in the token, not cached ones) | Workstations OUs, computer side | `Set-GPRegistryValue` |
 
 After any change, the role forces replication. It then waits until **every DC serves the same
 GPO versions in AD and in SYSVOL**, so a client at either site gets the new policy as soon as

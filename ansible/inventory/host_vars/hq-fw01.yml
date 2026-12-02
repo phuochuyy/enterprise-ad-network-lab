@@ -9,6 +9,7 @@ opnsense_vlans:
   - { tag: 20, name: SERVERS, ip: 172.16.20.1, prefix: 24 }
   - { tag: 30, name: USERS, ip: 172.16.30.1, prefix: 24 }
   - { tag: 40, name: DMZ, ip: 172.16.40.1, prefix: 24 }
+  - { tag: 35, name: PRINTERS, ip: 172.16.35.1, prefix: 24 } # appended: interfaces are optN in this order
 
 opnsense_aliases_site: []
 
@@ -18,6 +19,7 @@ opnsense_rules:
   - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "MGMT:net", port: PORTS_MGMT, descr: Admin host to Mgmt VLAN }
   - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "SERVERS:net", port: PORTS_MGMT, descr: Admin host to servers (Ansible) }
   - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "USERS:net", port: "5986", descr: Admin host to workstations WinRM (endpoint management) }
+  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "PRINTERS:net", port: "22", descr: Admin host to printers (management) }
   - { iface: WAN, proto: ICMP, src: ADMIN_HOST, dst: HQ_NETS, descr: Admin host ping for diagnostics }
   - { iface: WAN, proto: UDP, src: BR_FW_WAN, dst: "WAN:ip", port: "51820", descr: WireGuard site-to-site from Branch }
   - { iface: WAN, proto: UDP, src: any, dst: "WAN:ip", port: "51821", descr: WireGuard remote access for admins }
@@ -35,12 +37,19 @@ opnsense_rules:
   # Veeam deploys its Data Mover over SSH with single-use credentials. br-bkr01's own firewall only
   # accepts it while its deployment window is open (role hardened_repo, hyperv-ha-dr-lab ADR-0004).
   - { iface: SERVERS, proto: TCP, src: HQ_VEEAM_SERVER, dst: BR_BACKUP_REPO, port: "22", descr: Veeam deploys to br-bkr01 (window) }
+  - { iface: SERVERS, proto: TCP, src: FILESERVERS, dst: "PRINTERS:net", port: PORTS_PRINT, descr: Print server to HQ printers }
+  - { iface: SERVERS, proto: TCP, src: FILESERVERS, dst: BR_PRINTERS_NET, port: PORTS_PRINT, descr: Print server to Branch printers (tunnel) }
 
   - { iface: USERS, proto: TCP, src: "USERS:net", dst: DCS, port: PORTS_AD_TCP, descr: Users to domain controllers (TCP) }
   - { iface: USERS, proto: UDP, src: "USERS:net", dst: DCS, port: PORTS_AD_UDP, descr: Users to domain controllers (UDP) }
   - { iface: USERS, proto: TCP, src: "USERS:net", dst: FILESERVERS, port: "445", descr: Users to file server SMB }
+  - { iface: USERS, proto: TCP, src: "USERS:net", dst: FILESERVERS, port: PORTS_PRINT_RPC, descr: Users to print server (spooler RPC) }
   - { iface: USERS, proto: ICMP, src: "USERS:net", dst: DCS, descr: Users ping DCs }
   - { iface: USERS, proto: TCP, src: "USERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: Users to Internet web }
+
+  # Printers start nothing towards the company: DNS and time from the firewall, web for updates.
+  - { iface: PRINTERS, proto: TCP/UDP, src: "PRINTERS:net", dst: self, port: PORTS_INFRA_UDP, descr: Printers to firewall DNS and NTP }
+  - { iface: PRINTERS, proto: TCP, src: "PRINTERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: Printers to Internet web (updates) }
 
   - { iface: DMZ, proto: TCP/UDP, src: "DMZ:net", dst: self, port: "53", descr: DMZ to firewall DNS }
   - { iface: DMZ, proto: TCP, src: "DMZ:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: DMZ to Internet web only }
@@ -53,6 +62,7 @@ opnsense_rules:
   - { iface: WG, proto: UDP, src: BR_NETS, dst: HQ_DCS, port: "67", descr: DHCP requests relayed by br-fw01 to the HQ DC }
   - { iface: WG, proto: TCP, src: BR_DCS, dst: HQ_DCS, port: PORTS_DHCP_FAILOVER, descr: DHCP failover Branch DC to HQ DC }
   - { iface: WG, proto: TCP, src: BR_USERS_NET, dst: FILESERVERS, port: "445", descr: Branch users to HQ file server SMB }
+  - { iface: WG, proto: TCP, src: BR_USERS_NET, dst: FILESERVERS, port: PORTS_PRINT_RPC, descr: Branch users to HQ print server (spooler RPC) }
   - { iface: WG, proto: TCP, src: VPN_RA_POOL, dst: HQ_MGMT_NET, port: PORTS_MGMT, descr: VPN admins to HQ Mgmt }
   - { iface: WG, proto: TCP, src: VPN_RA_POOL, dst: HQ_SERVERS_NET, port: PORTS_MGMT, descr: VPN admins to HQ servers }
   - { iface: WG, proto: TCP, src: VPN_RA_POOL, dst: BR_SERVERS_NET, port: PORTS_MGMT, descr: VPN admins to Branch servers (via s2s) }

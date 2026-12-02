@@ -1,0 +1,28 @@
+# Printing (issue #39, docs/print/README.md): the emulated network printers, the AD groups and
+# GPOs on the forest root DC, the print server, and the driver on the clients.
+# Run: scripts/ansible.sh playbooks/print.yml
+- name: Emulated network printers
+  hosts: print_devices
+  gather_facts: false
+  roles:
+    - print_device
+
+- name: Printer groups (AGDLP)
+  hosts: hq-dc01
+  gather_facts: false
+  become: true
+  roles:
+    - ad_identities
+
+- name: Printing GPOs
+  hosts: hq-dc01
+  gather_facts: false
+  become: true # GPO and AD cmdlets reach the other DC (double hop)
+  roles:
+    - print_policy
+
+- name: Print server
+  hosts: print_servers
+  gather_facts: false
+  roles:
+    - print_server

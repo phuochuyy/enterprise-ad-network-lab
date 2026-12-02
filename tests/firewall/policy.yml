@@ -40,6 +40,10 @@ probes:
 targets:
   hq-dc: 172.16.20.11 # hq-dc01
   br-dc: 172.17.20.11 # br-dc01
+  # Emulated network printers (#39, role print_device): raw 9100 and SSH, nothing else.
+  hq-fs: 172.16.20.21 # hq-fs01, the print server (RPC endpoint mapper 135; spooler in 49100-49199)
+  hq-prn: 172.16.35.50 # hq-prn01
+  br-prn: 172.17.35.50 # br-prn01
 
 listen:
   hq-mgmt: { tcp: [22, 443] }
@@ -137,3 +141,17 @@ cases:
   - { from: hq-srv, to: br-bkr, proto: tcp, port: 6162, expect: deny, why: Other HQ servers cannot reach the off-site repository }
   - { from: hq-usr, to: br-bkr, proto: tcp, port: 6162, expect: deny, why: HQ users cannot reach the off-site repository }
   - { from: br-usr, to: br-bkr, proto: tcp, port: 6162, expect: deny, why: Branch users cannot reach the off-site repository }
+
+  # --- Printers (#39): jobs from the print server only, management from the admin side only --------
+  # The allowed path, hq-fs01 to both printers, is proven by real jobs in the logon test.
+  - { from: hq-usr, to: hq-prn, proto: tcp, port: 9100, expect: deny, why: HQ users print through the print server, never to the printer }
+  - { from: br-usr, to: br-prn, proto: tcp, port: 9100, expect: deny, why: Branch users print through the print server, never to the printer }
+  - { from: hq-srv, to: hq-prn, proto: tcp, port: 9100, expect: deny, why: Only the print server sends jobs - not another server }
+  - { from: br-srv, to: br-prn, proto: tcp, port: 9100, expect: deny, why: Only the print server sends jobs - not a Branch server }
+  - { from: br-usr, to: hq-prn, proto: tcp, port: 9100, expect: deny, why: No direct printing across the tunnel }
+  - { from: hq-usr, to: hq-prn, proto: tcp, port: 22, expect: deny, why: Printer management is not open to users }
+  - { from: hq-mgmt, to: hq-prn, proto: tcp, port: 22, expect: allow, why: Mgmt VLAN (trusted admin VLAN) manages the printers }
+  # The spooler's own port moves within 49100-49199 (dynamic); real jobs in the logon test prove it.
+  - { from: hq-usr, to: hq-fs, proto: tcp, port: 135, expect: allow, why: HQ users to the print server's RPC endpoint mapper }
+  - { from: br-usr, to: hq-fs, proto: tcp, port: 135, expect: allow, why: Branch users to the print server's RPC endpoint mapper, through the tunnel }
+  - { from: hq-dmz, to: hq-fs, proto: tcp, port: 135, expect: deny, why: DMZ cannot reach the print server }

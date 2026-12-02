@@ -34,27 +34,29 @@ def host_role(host: str, dcs: set, clients: set) -> str:
     return "dc" if host in dcs else "client" if host in clients else "member"
 
 
-def applies(exc: dict, role: str) -> bool:
-    """scope: all | servers (dc + member) | dc | member | client."""
+def applies(exc: dict, role: str, host: str = "") -> bool:
+    """scope: all | servers (dc + member) | dc | member | client; hosts: only these hosts."""
+    if exc.get("hosts") and host not in exc["hosts"]:
+        return False
     scope = exc.get("scope", "all")
     return scope == "all" or scope == role or (scope == "servers" and role in ("dc", "member"))
 
 
-def not_applicable(row: dict, role: str, na: list) -> bool:
-    return not in_profile(row["Name"], role) or any(row["ID"] in e["ids"] and applies(e, role) for e in na)
+def not_applicable(row: dict, role: str, na: list, host: str = "") -> bool:
+    return not in_profile(row["Name"], role) or any(row["ID"] in e["ids"] and applies(e, role, host) for e in na)
 
 
-def classify(rows: list, exceptions: list, role: str, na: list = ()) -> tuple:
+def classify(rows: list, exceptions: list, role: str, na: list = (), host: str = "") -> tuple:
     """Split one host's applicable rows into (passed, accepted [(row, exc)], open, used exception
     indexes); the rows that do not apply to the role are dropped."""
     passed, accepted, open_, used = [], [], [], set()
     for r in rows:
-        if not_applicable(r, role, na):
+        if not_applicable(r, role, na, host):
             continue
         if r["TestResult"] == "Passed":
             passed.append(r)
             continue
-        match = next((i for i, e in enumerate(exceptions) if r["ID"] in e["ids"] and applies(e, role)), None)
+        match = next((i for i, e in enumerate(exceptions) if r["ID"] in e["ids"] and applies(e, role, host)), None)
         if match is None:
             open_.append(r)
         else:
@@ -101,7 +103,7 @@ def main(argv: list) -> int:
             continue
         rows = load_rows(path)
         role = host_role(h, dcs, clients)
-        passed, accepted, open_, used = classify(rows, exceptions, role, na)
+        passed, accepted, open_, used = classify(rows, exceptions, role, na, h)
         used_all |= used
         n = len(passed) + len(accepted) + len(open_)
         summary.append((h, role, (n, len(passed), len(accepted), len(open_), len(rows) - n)))

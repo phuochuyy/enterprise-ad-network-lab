@@ -49,6 +49,13 @@ opnsense_aliases_common:
   - { name: BR_BACKUP_REPO, type: host, content: [172.17.20.52], description: br-bkr01 - Branch hardened repository (off-site copy) }
   - { name: PORTS_VEEAM_REPO, type: port, content: ["6160", "6162", "2500:3300"], description: Veeam installer, data mover and data channels }
   - { name: HQ_VEEAM_SERVER, type: host, content: [172.16.20.51], description: hq-bkp01 - Veeam server }
+  # Printers (issue #39): their own VLAN per site. Only the print server sends them jobs (raw
+  # TCP 9100); users print through it, never to a printer directly (docs/print/README.md).
+  - { name: HQ_PRINTERS_NET, type: network, content: [172.16.35.0/24], description: HQ Printers VLAN 35 }
+  - { name: BR_PRINTERS_NET, type: network, content: [172.17.35.0/24], description: Branch Printers VLAN 135 }
+  - { name: PORTS_PRINT, type: port, content: ["9100"], description: Raw printing (JetDirect) }
+  # Clients to the print server's spooler: endpoint mapper + its narrowed RPC range (print_rpc_ports).
+  - { name: PORTS_PRINT_RPC, type: port, content: ["135", "49100:49199"], description: Print server RPC over TCP (endpoint mapper and its RPC range) }
 
 # WireGuard (issue #6). Keys come from secrets.json (scripts/lab-secrets.sh), never from the repo.
 # Each instance: name, instance (wgN), port, tunnel address, peers (keys of opnsense_wg_peers).

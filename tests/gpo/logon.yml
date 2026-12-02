@@ -12,14 +12,25 @@ user_gpo: CORP-U-DriveMaps
 computer_gpo: CORP-C-WorkstationBaseline
 
 # Drive letter -> namespace folder each user must get (item-level targeting), and nothing else.
+# printers: the connections the user must get (#39), and nothing else; default: their default
+# printer, where their test page must arrive; denied: a printer of the other site, which the user
+# must not be able to connect to (no print permission).
 logons:
-  - { user: u.sales01, drives: { P: Public, S: Sales } }
-  - { user: u.finance01, drives: { P: Public, F: Finance } }
-  - { user: u.manager01, drives: { P: Public, F: Finance, S: Sales } }
+  - { user: u.sales01, drives: { P: Public, S: Sales }, printers: [BR-PRN01], default: BR-PRN01, denied: HQ-PRN01 }
+  - { user: u.finance01, drives: { P: Public, F: Finance }, printers: [HQ-PRN01], default: HQ-PRN01, denied: BR-PRN01 }
+  - { user: u.manager01, drives: { P: Public, F: Finance, S: Sales }, printers: [BR-PRN01, HQ-PRN01], default: HQ-PRN01 }
+
+# Printing (#39): the print server, its address as the printers see it, and each printer's
+# emulated device (role print_device), which keeps every job it receives.
+print_server: { name: hq-fs01, fqdn: hq-fs01.corp.huylab.internal, ip: 172.16.20.21 }
+print_devices: { HQ-PRN01: 172.16.35.50, BR-PRN01: 172.17.35.50 }
+print_jobs_log: /var/lib/print-device/jobs.log
+print_user_gpo: CORP-U-Printers
 
 computer_values:
   - { key: 'HKLM:\Software\Policies\Microsoft\Windows\RemovableStorageDevices', name: Deny_All, value: 1 }
   - { key: 'HKLM:\Software\Policies\Microsoft\Windows\OOBE', name: DisablePrivacyExperience, value: 1 }
+  - { key: 'HKLM:\Software\Policies\Microsoft\Windows NT\CurrentVersion\Winlogon', name: SyncForegroundPolicy, value: 1 }
 
 password_policy: { MinPasswordLength: 14, ComplexityEnabled: "True", LockoutThreshold: 5 }
 lockout_user: u.locktest

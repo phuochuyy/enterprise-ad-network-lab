@@ -1,0 +1,4 @@
+# Emulated network printer (issue #39). The port is what the print server's Standard TCP/IP port
+# points at; keep = how many jobs the device retains for the tests.
+print_device_port: 9100
+print_device_keep: 200

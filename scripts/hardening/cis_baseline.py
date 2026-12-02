@@ -42,6 +42,10 @@ def in_profile(name: str, profile: str) -> bool:
 def excepted_ids(exceptions: list, profile: str) -> set:
     out = set()
     for e in exceptions:
+        if e.get("hosts"):
+            # A deviation of named hosts only (the print server, #39): the tier's GPO keeps the CIS
+            # value for every other host, and a purpose-built GPO overrides it on those hosts.
+            continue
         scope = e.get("scope", "all")
         if scope == "all" or scope == profile or (scope == "servers" and profile in ("dc", "member")):
             out |= {str(i) for i in e["ids"]}

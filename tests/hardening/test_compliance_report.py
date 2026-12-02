@@ -22,6 +22,14 @@ class ScopeTest(unittest.TestCase):
         self.assertFalse(cr.applies({"scope": "dc"}, "member"))
         self.assertTrue(cr.applies({"scope": "client"}, "client"))
 
+    def test_hosts(self):
+        exc = {"ids": ["5.2.1"], "scope": "member", "hosts": ["hq-fs01"]}  # the print server's spooler (#39)
+        self.assertTrue(cr.applies(exc, "member", "hq-fs01"))
+        self.assertFalse(cr.applies(exc, "member", "hq-hv01"))
+        self.assertFalse(cr.applies(exc, "dc", "hq-fs01"))
+        passed, accepted, open_, _ = cr.classify([row("5.2.1")], [exc], "member", host="hq-hv01")
+        self.assertEqual((len(accepted), len(open_)), (0, 1))
+
     def test_role(self):
         self.assertEqual(cr.host_role("hq-dc01", {"hq-dc01"}, {"br-cl01"}), "dc")
         self.assertEqual(cr.host_role("br-cl01", {"hq-dc01"}, {"br-cl01"}), "client")

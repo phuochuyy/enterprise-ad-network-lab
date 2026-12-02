@@ -107,7 +107,7 @@ def plan(want: dict[int, dict], others: dict[int, dict], bud: dict, extra_mb: in
     rows = []
     for group, vms in (("profile", want), ("other running", others)):
         for vmid, cfg in sorted(vms.items()):
-            rows.append({"vmid": vmid, "name": cfg.get("name", "?"), "group": group,
+            rows.append({"vmid": vmid, "name": cfg.get("name") or cfg.get("hostname", "?"), "group": group,
                          "memory_mb": int(cfg.get("memory", 512)), "floor_mb": vm_floor_mb(cfg)})
     if extra_mb:
         rows.append({"vmid": 0, "name": "(to create)", "group": "extra",
@@ -211,10 +211,10 @@ def sample() -> dict:
     psi = parse_psi(_read("/proc/pressure/memory"))
     vs = parse_vmstat(_read("/proc/vmstat"))
     vms = {}
-    for vm in api("qemu"):
+    for kind, vm in guests():
         if vm.get("status") != "running" or vm.get("template"):
             continue
-        cur = api(f"qemu/{vm['vmid']}/status/current")
+        cur = api(f"{kind}/{vm['vmid']}/status/current")
         maxmem = cur["maxmem"] // 2**20
         actual = (cur.get("ballooninfo") or {}).get("actual")
         vms[str(vm["vmid"])] = {"name": cur.get("name", "?"), "maxmem_mb": maxmem,
@@ -243,9 +243,10 @@ def cmd_budget(_args) -> int:
 def cmd_preflight(args) -> int:
     want_ids = {int(x) for x in args.want.split()}
     managed = {int(x) for x in args.managed.split()} | want_ids
-    running = {vm["vmid"] for vm in api("qemu") if vm.get("status") == "running"}
-    want = {i: api(f"qemu/{i}/config") for i in want_ids if _exists(i)}
-    others = {i: api(f"qemu/{i}/config") for i in running - managed}
+    kinds = {int(vm["vmid"]): kind for kind, vm in guests()}
+    running = {int(vm["vmid"]) for _, vm in guests() if vm.get("status") == "running"}
+    want = {i: api(f"{kinds[i]}/{i}/config") for i in want_ids if i in kinds}
+    others = {i: api(f"{kinds[i]}/{i}/config") for i in running - managed}
     p = plan(want, others, host_budget(), args.extra_mb)
     for r in p["rows"]:
         print(f"  {r['vmid']:>5} {r['name']:<12} {r['group']:<13} "
@@ -259,12 +260,10 @@ def cmd_preflight(args) -> int:
     return 0
 
 
-def _exists(vmid: int) -> bool:
-    try:
-        api(f"qemu/{vmid}/status/current")
-        return True
-    except OSError:  # urllib HTTPError (500 "does not exist") is an OSError
-        return False
+def guests() -> list[tuple[str, dict]]:
+    """Every guest on the node with its API kind: VMs (qemu) and containers (lxc, the emulated
+    printers of issue #39). A container has no balloon: its floor is all of its memory."""
+    return [(kind, g) for kind in ("qemu", "lxc") for g in api(kind)]
 
 
 def cmd_watch(args) -> int:

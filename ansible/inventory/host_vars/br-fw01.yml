@@ -4,6 +4,7 @@ opnsense_wan_ip: 10.10.10.12
 opnsense_vlans:
   - { tag: 120, name: SERVERS, ip: 172.17.20.1, prefix: 24 }
   - { tag: 130, name: USERS, ip: 172.17.30.1, prefix: 24 }
+  - { tag: 135, name: PRINTERS, ip: 172.17.35.1, prefix: 24 }
 
 opnsense_aliases_site: []
 
@@ -11,6 +12,7 @@ opnsense_rules:
   - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: self, port: PORTS_FW_ADMIN, descr: Admin host to firewall SSH and GUI }
   - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "SERVERS:net", port: PORTS_MGMT, descr: Admin host to servers (Ansible) }
   - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "USERS:net", port: "5986", descr: Admin host to workstations WinRM (endpoint management) }
+  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "PRINTERS:net", port: "22", descr: Admin host to printers (management) }
   - { iface: WAN, proto: ICMP, src: ADMIN_HOST, dst: BR_NETS, descr: Admin host ping for diagnostics }
   - { iface: WAN, proto: UDP, src: HQ_FW_WAN, dst: "WAN:ip", port: "51820", descr: WireGuard site-to-site from HQ }
 
@@ -25,8 +27,13 @@ opnsense_rules:
   - { iface: USERS, proto: TCP, src: "USERS:net", dst: DCS, port: PORTS_AD_TCP, descr: Users to domain controllers (TCP) }
   - { iface: USERS, proto: UDP, src: "USERS:net", dst: DCS, port: PORTS_AD_UDP, descr: Users to domain controllers (UDP) }
   - { iface: USERS, proto: TCP, src: "USERS:net", dst: FILESERVERS, port: "445", descr: Users to HQ file server SMB }
+  - { iface: USERS, proto: TCP, src: "USERS:net", dst: FILESERVERS, port: PORTS_PRINT_RPC, descr: Users to HQ print server (spooler RPC) }
   - { iface: USERS, proto: ICMP, src: "USERS:net", dst: DCS, descr: Users ping DCs }
   - { iface: USERS, proto: TCP, src: "USERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: Users to Internet web }
+
+  # Printers start nothing towards the company: DNS and time from the firewall, web for updates.
+  - { iface: PRINTERS, proto: TCP/UDP, src: "PRINTERS:net", dst: self, port: PORTS_INFRA_UDP, descr: Printers to firewall DNS and NTP }
+  - { iface: PRINTERS, proto: TCP, src: "PRINTERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: Printers to Internet web (updates) }
 
   # Traffic arriving through the site-to-site tunnel from HQ (and HQ's VPN admins).
   - { iface: WG, proto: TCP, src: HQ_NETS, dst: BR_DCS, port: PORTS_AD_TCP, descr: HQ to Branch DC - auth and replication (TCP) }
@@ -39,6 +46,7 @@ opnsense_rules:
   # Veeam deploys its Data Mover over SSH with single-use credentials. br-bkr01's own firewall only
   # accepts it while its deployment window is open (role hardened_repo, hyperv-ha-dr-lab ADR-0004).
   - { iface: WG, proto: TCP, src: HQ_VEEAM_SERVER, dst: BR_BACKUP_REPO, port: "22", descr: Veeam deploys to br-bkr01 (window) }
+  - { iface: WG, proto: TCP, src: FILESERVERS, dst: "PRINTERS:net", port: PORTS_PRINT, descr: HQ print server to Branch printers }
   - { iface: WG, proto: TCP, src: HQ_MGMT_NET, dst: "SERVERS:net", port: PORTS_MGMT, descr: HQ Mgmt to Branch servers }
   - { iface: WG, proto: TCP, src: VPN_RA_POOL, dst: "SERVERS:net", port: PORTS_MGMT, descr: VPN admins to Branch servers }
   - { iface: WG, proto: ICMP, src: HQ_MGMT_NET, dst: BR_NETS, descr: HQ Mgmt ping Branch }

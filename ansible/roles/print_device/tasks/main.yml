@@ -1,0 +1,49 @@
+# An emulated network printer (issue #39) in an LXC container: a raw TCP 9100 listener that keeps
+# every job it receives (files/print-device.py). The service runs as a throwaway user with a
+# read-only system; only its state directory is writable.
+- name: Print device program
+  ansible.builtin.copy:
+    src: print-device.py
+    dest: /usr/local/sbin/print-device
+    mode: "0755"
+  notify: Restart print device
+
+- name: Print device service
+  ansible.builtin.copy:
+    dest: /etc/systemd/system/print-device.service
+    mode: "0644"
+    content: |
+      [Unit]
+      Description=Emulated network printer - raw TCP {{ print_device_port }} (issue #39)
+      After=network.target
+
+      [Service]
+      ExecStart=/usr/local/sbin/print-device --port {{ print_device_port }} --keep {{ print_device_keep }}
+      DynamicUser=yes
+      StateDirectory=print-device
+      StateDirectoryMode=0750
+      ProtectSystem=strict
+      ProtectHome=yes
+      PrivateTmp=yes
+      NoNewPrivileges=yes
+      Restart=on-failure
+      RestartSec=2
+
+      [Install]
+      WantedBy=multi-user.target
+  notify: Restart print device
+
+- name: Print device service runs at boot
+  ansible.builtin.systemd_service:
+    name: print-device
+    state: started
+    enabled: true
+    daemon_reload: true
+
+- name: Flush handlers before the check
+  ansible.builtin.meta: flush_handlers
+
+- name: The printer accepts connections on its port
+  ansible.builtin.wait_for:
+    port: "{{ print_device_port }}"
+    timeout: 30

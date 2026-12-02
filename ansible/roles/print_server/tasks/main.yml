@@ -1,0 +1,141 @@
+# Print server (issue #39, docs/print/README.md) on hq-fs01, Server Core. The spooler is turned on
+# and shared by the GPO CORP-C-PrintServer (role print_policy); the CIS member GPO keeps it off
+# everywhere else. Run role print_policy first.
+- name: Print Server role service
+  ansible.windows.win_feature:
+    name: Print-Server
+  register: print_server_feature
+
+- name: Reboot when the feature needs it
+  ansible.windows.win_reboot:
+  when: print_server_feature.reboot_required
+
+- name: Computer policy applied (the spooler is allowed and shared here)
+  ansible.windows.win_powershell:
+    script: |
+      $Ansible.Changed = $false
+      $key = 'HKLM:\Software\Policies\Microsoft\Windows NT\Printers'
+      gpupdate /target:computer /force | Out-Null
+      if ((Get-ItemProperty $key -ErrorAction SilentlyContinue).RegisterSpoolerRemoteRpcEndPoint -ne 1) {
+          # The GPO is filtered to the print server group, and the computer's Kerberos ticket still
+          # carries its groups from before it joined that group (gpresult: "Denied (Security)",
+          # measured). Drop the computer's tickets so the next policy run gets a fresh one.
+          klist -li 0x3e7 purge | Out-Null
+          gpupdate /target:computer /force | Out-Null
+          $Ansible.Changed = $true
+      }
+      $v = (Get-ItemProperty $key -ErrorAction SilentlyContinue).RegisterSpoolerRemoteRpcEndPoint
+      if ($v -ne 1) { throw "RegisterSpoolerRemoteRpcEndPoint=$($v): CORP-C-PrintServer not applied (is this host in the print server group?)" }
+
+- name: Print Spooler runs
+  ansible.windows.win_service:
+    name: Spooler
+    start_mode: auto
+    state: started
+
+# The RPC range (Rpc\Internet, set by CORP-C-PrintServer) is read at boot: reboot once after the
+# policy set or changed it, then the spooler's port must be inside the range the firewalls open.
+- name: Spooler RPC port inside the range the firewalls open
+  ansible.windows.win_powershell:
+    parameters:
+      First: "{{ print_rpc_ports.first }}"
+      Last: "{{ print_rpc_ports.last }}"
+    script: |
+      param([int]$First, [int]$Last)
+      $Ansible.Changed = $false
+      $s = Get-Process spoolsv
+      $ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+          Where-Object OwningProcess -eq $s.Id | ForEach-Object LocalPort | Sort-Object -Unique)
+      $Ansible.Result = @{ ports = $ports; inside = [bool]($ports | Where-Object { $_ -ge $First -and $_ -le $Last }) }
+  register: print_server_rpc
+  changed_when: false
+
+- name: Reboot to apply the RPC port range
+  ansible.windows.win_reboot:
+    reboot_timeout: 900
+  when: not print_server_rpc.result.inside
+
+- name: Spooler RPC port inside the range after the reboot
+  ansible.windows.win_powershell:
+    parameters:
+      First: "{{ print_rpc_ports.first }}"
+      Last: "{{ print_rpc_ports.last }}"
+    script: |
+      param([int]$First, [int]$Last)
+      $Ansible.Changed = $false
+      $s = Get-Process spoolsv
+      $ports = @(Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue |
+          Where-Object OwningProcess -eq $s.Id | ForEach-Object LocalPort | Sort-Object -Unique)
+      if (-not ($ports | Where-Object { $_ -ge $First -and $_ -le $Last })) { throw "spoolsv listens on $($ports -join ','), not in $First-$Last" }
+  when: not print_server_rpc.result.inside
+
+# A Type 4 class driver from the inbox driver store: no vendor package, nothing copied to the
+# clients (Type 4 clients use their own copy). Isolated: a driver crash takes down its own host
+# process, not the spooler and every queue with it.
+- name: Printer driver, isolated
+  ansible.windows.win_powershell:
+    parameters:
+      Driver: "{{ print_driver }}"
+    script: |
+      param([string]$Driver)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      if (-not (Get-PrinterDriver -Name $Driver -ErrorAction SilentlyContinue)) { Add-PrinterDriver -Name $Driver; $Ansible.Changed = $true }
+      # Print Management's "Set Driver Isolation" writes this value: 0 none, 1 shared, 2 isolated.
+      $k = "HKLM:\SYSTEM\CurrentControlSet\Control\Print\Environments\Windows x64\Drivers\Version-4\$Driver"
+      if ((Get-ItemProperty $k).DriverIsolation -ne 2) {
+          Set-ItemProperty $k -Name DriverIsolation -Value 2 -Type DWord
+          Restart-Service Spooler # read when the driver is loaded
+          $Ansible.Changed = $true
+      }
+
+- name: Printer ports and shared, published printers with per-group print permission
+  ansible.windows.win_powershell:
+    parameters:
+      Prefix: "{{ print_server_port_prefix }}"
+      Driver: "{{ print_driver }}"
+      PrintersJson: "{{ printers | to_json }}"
+      Domain: "{{ ad_netbios }}"
+    script: |
+      param([string]$Prefix, [string]$Driver, [string]$PrintersJson, [string]$Domain)
+      $ErrorActionPreference = 'Stop'
+      $Ansible.Changed = $false
+      foreach ($p in ($PrintersJson | ConvertFrom-Json | ForEach-Object { $_ })) {
+          $port = "$Prefix$($p.ip)"
+          $pp = Get-PrinterPort -Name $port -ErrorAction SilentlyContinue
+          if (-not $pp) {
+              # Raw 9100, no SNMP status: the printers answer nothing but print jobs.
+              Add-PrinterPort -Name $port -PrinterHostAddress $p.ip -PortNumber 9100; $Ansible.Changed = $true
+          } elseif ($pp.PrinterHostAddress -ne $p.ip -or $pp.PortNumber -ne 9100 -or $pp.SNMPEnabled) {
+              throw "port $port differs (address $($pp.PrinterHostAddress), port $($pp.PortNumber), SNMP $($pp.SNMPEnabled)): fix by hand"
+          }
+          $pr = Get-Printer -Name $p.name -ErrorAction SilentlyContinue
+          if (-not $pr) { Add-Printer -Name $p.name -DriverName $Driver -PortName $port; $Ansible.Changed = $true; $pr = Get-Printer -Name $p.name }
+          $want = @{ DriverName = $Driver; PortName = $port; Shared = $true; ShareName = $p.name; Published = $true;
+                     Location = $p.location; Comment = $p.comment }
+          $diff = @($want.Keys | Where-Object { $pr.$_ -ne $want[$_] })
+          if ($diff) { $set = @{}; foreach ($k in $diff) { $set[$k] = $want[$k] }; Set-Printer -Name $p.name @set; $Ansible.Changed = $true }
+          # Permissions: Print for the printer's DL group instead of Everyone; no ACE for the account
+          # that happened to create the queue. Administrators, CREATOR OWNER (own documents) and
+          # the app container entries of the default stay.
+          $sid = (New-Object Security.Principal.NTAccount($Domain, "DL-PRN-$($p.name)-Print")).Translate([Security.Principal.SecurityIdentifier]).Value
+          $sddl = (Get-Printer -Name $p.name -Full).PermissionSDDL
+          $head = $sddl.Substring(0, $sddl.IndexOf('D:') + 2)
+          $aces = [regex]::Matches($sddl.Substring($head.Length), '\([^)]*\)') | ForEach-Object Value
+          $keep = @($aces | Where-Object { $_ -notmatch ';WD\)$' -and $_ -notmatch '-500\)$' -and $_ -notmatch [regex]::Escape(";$sid)") })
+          $new = $head + (($keep + "(A;;SWRC;;;$sid)" + "(A;CIIO;GX;;;$sid)") -join '')
+          if ($new -ne $sddl) { Set-Printer -Name $p.name -PermissionSDDL $new; $Ansible.Changed = $true }
+      }
+
+- name: Print job auditing - who printed what, where (event 307)
+  ansible.windows.win_powershell:
+    parameters:
+      SizeMb: "{{ print_server_log_mb }}"
+    script: |
+      param([int]$SizeMb)
+      $Ansible.Changed = $false
+      $log = Get-WinEvent -ListLog 'Microsoft-Windows-PrintService/Operational'
+      if (-not $log.IsEnabled -or $log.MaximumSizeInBytes -ne $SizeMb * 1MB) {
+          wevtutil set-log Microsoft-Windows-PrintService/Operational /enabled:true /maxsize:$($SizeMb * 1MB) | Out-Null
+          $Ansible.Changed = $true
+      }

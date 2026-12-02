@@ -61,6 +61,8 @@ class Budget(unittest.TestCase):
         self.assertEqual(lm.vm_floor_mb({"memory": "2048"}), 2048)  # unset: min = max
         self.assertEqual(lm.vm_floor_mb({"memory": "2048", "balloon": "1024"}), 1024)
         self.assertEqual(lm.vm_floor_mb({"memory": "2048", "balloon": "2048"}), 2048)
+        # A container (the emulated printers, #39): no balloon device, the floor is all of it.
+        self.assertEqual(lm.vm_floor_mb({"memory": 128, "swap": 0, "hostname": "hq-prn01"}), 128)
 
     def test_plan_fits_and_refuses(self):
         bud = {"budget_mb": 5000, "mem_total_mb": 4000}
