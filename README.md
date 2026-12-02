@@ -21,6 +21,7 @@ commits its report. There are no screenshots.
 | Identity | Forest `corp.huylab.internal`: hq-dc01 (HQ) and br-dc01 (Branch), sites and subnets, AD-integrated DNS, tiered OUs, health gates | role `ad_ds` |
 | DHCP | Load-balance failover pair on both DCs, relay on both firewalls, reservations | role `dhcp` |
 | Files | hq-fs01: domain DFS namespace `\\corp.huylab.internal\Shares`, access-based enumeration, AGDLP groups | roles `ad_identities`, `file_server` |
+| Printing | hq-fs01 print server, one printer per site in its own Printers VLAN (emulated, LXC), per-group print permission, printers at logon with no driver installs by users (`RestrictDriverInstallationToAdministrators` stays 1) | roles `print_server`, `print_policy`, `print_device`, [design](docs/print/README.md), [ADR-0008](docs/adr/0008-printing-without-user-driver-installs.md) |
 | Policy | Password and lockout policy, GPP drive maps per group, workstation baseline, replication-convergence gate | role `gpo_baseline` |
 | Clients | br-cl01 (Windows 11, DHCP reservation); hq-lnx01 (Ubuntu, realmd/sssd, sudo by AD group, Kerberos SSO) | roles `domain_member`, `linux_domain_member` |
 
@@ -31,14 +32,15 @@ Design: [architecture, IP plan and resource budget](docs/architecture.md),
 
 | Test | What it proves | Result | Report |
 | --- | --- | --- | --- |
-| `scripts/fw-policy-test.sh` | Real traffic from probe VMs: inter-VLAN rules, cross-site over the tunnel, the off-site backup path, WAN exposure, remote-access VPN, traceroute through the tunnel | 69/69 | [policy-test-report](docs/network/policy-test-report.md) |
+| `scripts/fw-policy-test.sh` | Real traffic from probe VMs: inter-VLAN rules, cross-site over the tunnel, the off-site backup path, printers reachable only from the print server, WAN exposure, remote-access VPN, traceroute through the tunnel | 79/79 | [policy-test-report](docs/network/policy-test-report.md) |
 | `playbooks/ad.yml` gates | dcdiag, SYSVOL, replication, DC locator, topology | pass | [health-report](docs/ad/health-report.md) |
 | `scripts/dhcp-failover-test.sh` | Clients lease from both sites with either DC shut down, then recovery | 42/42 | [failover-test-report](docs/dhcp/failover-test-report.md) |
 | `scripts/fs-access-test.sh` | Real domain users over SMB 3 from both sites: what ABE shows, read and write per share | 16/16 | [access-test-report](docs/fileserver/access-test-report.md) |
-| `scripts/gpo-logon-test.sh` | Real interactive Windows logons: exact drive maps per user, computer baseline, password policy, lockout across sites | 23/23 | [logon-test-report](docs/gpo/logon-test-report.md) |
+| `scripts/gpo-logon-test.sh` | Real interactive Windows logons (authenticated by a DC, not cached): exact drive maps and printers per user, a test page printed as the user reaching the right device and the audit log, the other site's printer refused, computer baseline, password policy, lockout across sites | 50/50 | [logon-test-report](docs/gpo/logon-test-report.md) |
 | `scripts/linux-join-test.sh` | Real SSH logons with the AD password: logon and sudo by group, Kerberos SSO to SSH and SMB | 18/18 | [join-test-report](docs/linux/join-test-report.md) |
 | `scripts/drill.sh dc-failure` | hq-dc01 (PDC, all FSMO roles) goes down: what keeps working, detection, recovery | see report | [drill](docs/runbooks/drills/dc-failure.md) |
 | `scripts/drill.sh vpn-down` | The site-to-site tunnel drops: each site keeps working on its own, then converges | see report | [drill](docs/runbooks/drills/vpn-down.md) |
+| `scripts/drill.sh printer-offline` | A printer goes dark: jobs wait, the other printer keeps printing, a stale job is cancelled, the queue survives a spooler restart, the waiting job prints by itself | 11/11 | [drill](docs/runbooks/drills/printer-offline.md) |
 
 `scripts/test-all.sh` runs every suite above in order (about 40 min) and regenerates the reports:
 it is the release check, and its log is attached to each release.
@@ -55,7 +57,8 @@ Every playbook reports `changed=0` on a second run.
 ## Operations
 
 - Runbooks: [DC failure](docs/runbooks/dc-failure.md), [VPN down](docs/runbooks/vpn-down.md),
-  [DHCP exhaustion](docs/runbooks/dhcp-exhaustion.md). The first two are rehearsed by drills.
+  [DHCP exhaustion](docs/runbooks/dhcp-exhaustion.md), [printing](docs/runbooks/printing.md). All
+  but DHCP exhaustion are rehearsed by drills.
 - Incident write-ups (5 whys):
   - [Windows clones hang at first boot](docs/rca/2026-11-28-ws2022-clone-hang.md): five root causes.
   - [The forest clock ran 42 min behind](docs/rca/2026-11-30-forest-clock-drift.md): the host
@@ -84,8 +87,10 @@ scripts/smoke-test.sh 9001; scripts/smoke-test.sh 9002; scripts/smoke-test.sh 90
 scripts/tf.sh apply
 sudo install -m 0755 scripts/host/lab-routes /etc/network/if-up.d/ && sudo IFACE=vmbr1 /etc/network/if-up.d/lab-routes
 
-# 3. Configuration, in dependency order
-for p in firewalls ad dhcp file-server clients linux; do scripts/ansible.sh "playbooks/$p.yml"; done
+# 3. Configuration, in dependency order (Terraform creates the printer containers stopped:
+#    the companion repo's RAM profile starts them)
+../hyperv-ha-dr-lab/scripts/lab-profile.sh ad-lab
+for p in firewalls ad dhcp file-server clients linux print; do scripts/ansible.sh "playbooks/$p.yml"; done
 
 # 4. Proof
 scripts/fw-policy-test.sh; scripts/dhcp-failover-test.sh; scripts/fs-access-test.sh
