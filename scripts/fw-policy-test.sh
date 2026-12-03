@@ -26,6 +26,16 @@ echo "--- rendering WireGuard client configs (probe rw)"
 
 echo "--- creating probes"
 tf init -input=false -no-color >/dev/null
-tf apply -auto-approve -input=false -no-color | grep -E '^(Apply complete|Plan:)' || true
+# Stop on a failed apply: piped into grep, a failure went unnoticed and the test waited for probes
+# that were never created (a clone left over by an interrupted run: "resource already exists").
+apply_log="$(mktemp)"
+if ! tf apply -auto-approve -input=false -no-color >"${apply_log}" 2>&1; then
+  tail -n 40 "${apply_log}" >&2
+  rm -f "${apply_log}"
+  echo "terraform apply failed: fix the probes before testing (a leftover VM in the probe range?)" >&2
+  exit 1
+fi
+grep -E '^(Apply complete|Plan:)' "${apply_log}" || true
+rm -f "${apply_log}"
 
 "${PY}" -I "${ROOT}/tests/firewall/run.py" "${ROOT}/tests/firewall/policy.yml" "${REPORT}"
