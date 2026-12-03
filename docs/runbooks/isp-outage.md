@@ -10,7 +10,7 @@
 ## Symptoms
 
 - On the main line going down, users see a few seconds without the Internet (about 7 s in the
-  drill). Then everything works again on the backup line, at its lower speed. Downloads and calls
+  first drill, with a 20 s monitoring window; the 60 s window adds about 5 s). Then everything works again on the backup line, at its lower speed. Downloads and calls
   that were open at that moment drop and must be restarted.
 - hq-fw01, **System → Gateways → Configuration**: `WAN_GW` shows *Offline* and `WAN2_GW` *Online*.
   The dashboard's Gateways widget shows the same.
@@ -67,7 +67,7 @@ When the main line is back: "The main Internet line is back. Thank you for your 
 
 ## Recovery
 
-Failback is automatic. When ISP A is stable for the monitoring window (20 s), the default route
+Failback is automatic. When ISP A is stable for the monitoring window (60 s), the default route
 and the Internet rules return to it, and the tunnel follows. The drill measured no gap for users.
 Check afterwards:
 

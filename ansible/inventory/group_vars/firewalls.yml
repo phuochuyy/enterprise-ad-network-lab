@@ -17,12 +17,14 @@ opnsense_timeservers: ["{{ opnsense_wan_gateway }}", 0.opnsense.pool.ntp.org]
 
 # Gateway monitoring (dpinger) where a site has two lines (#42, docs/network/dual-wan.md). A gateway
 # is down when, over time_period, the loss passes loss_high_pct or the latency passes latency_high_ms
-# (OPNsense's thresholds). With 1 s probes and a 20 s window, a dead line is detected in a few
-# seconds; a short blip does not flap the lines.
+# (OPNsense's thresholds). With 1 s probes and a 60 s window (OPNsense's default), a dead line is
+# down after about 12 s of loss. A 20 s window took only 4 lost probes: during the v1.1.0 release
+# check, bursts of loss on the host's uplink marked both lines down every minute or so, and each
+# time OPNsense killed their states and the hook restarted WireGuard.
 opnsense_gw_monitoring:
   interval_s: 1
   loss_interval_s: 2
-  time_period_s: 20
+  time_period_s: 60
   loss_low_pct: 10
   loss_high_pct: 20
   latency_low_ms: 200

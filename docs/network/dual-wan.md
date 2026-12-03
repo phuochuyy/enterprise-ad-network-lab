@@ -27,15 +27,15 @@ flowchart LR
 
 1. **Monitoring.** dpinger probes each line through that line only: 8.8.8.8 via ISP A, 8.8.4.4
    via ISP B. Each monitor has a host route, and 1.1.1.1 and 9.9.9.9 stay free for DNS and tests.
-   A line is **down** when, over a 20 s window, its loss passes 20 % or its latency passes 500 ms
+   A line is **down** when, over a 60 s window, its loss passes 20 % or its latency passes 500 ms
    (`opnsense_gw_monitoring`; the warning levels are 10 % and 200 ms).
 2. **Users' traffic.** The Internet rules (Servers, Users, Printers, DMZ, Guest: "destination not
    RFC1918") use the gateway group **WAN_FAILOVER**: tier 1 ISP A, tier 2 ISP B, trigger
    *member down*. pf routes their traffic to the active tier, and NAT uses that line's address.
 3. **The firewall's own traffic** (WireGuard, DNS recursion, NTP) and rules without a gateway
    follow the default route. *Default gateway switching* moves it to the next line that is up.
-4. **The tunnel.** After a line changes, the monitor hook `50-wireguard-rebind` re-creates
-   WireGuard. Its next handshake leaves from the active line, and br-fw01 follows it (WireGuard
+4. **The tunnel.** When the default route moves, the monitor hook `50-wireguard-rebind`
+   re-creates WireGuard. Its next handshake leaves from the active line, and br-fw01 follows it (WireGuard
    roaming). br-fw01 accepts the tunnel from both HQ addresses (alias `HQ_FW_WAN`).
 5. **Failback** is automatic: when the main line is up for the monitoring window, traffic and the
    tunnel return to it.
@@ -46,7 +46,7 @@ flowchart LR
 | --- | --- |
 | **Failover, not load balancing** | The backup is a cheaper line (ADSL/4G, [contract](../operations/contracts.yml)), often metered. Sessions stay on one public address, so banking sites and VPNs do not break |
 | **Monitor a public address, not the gateway** | An ISP outage usually leaves the modem up. Probing 8.8.8.8 through the line tests the line, not just the cable |
-| **20 s window, down at 20 % loss or 500 ms** | Detection in about 7 s on a dead line (drill), without moving everyone for a single lost probe. A line that only flaps a little stays in use |
+| **60 s window (OPNsense's default), down at 20 % loss or 500 ms** | A dead line is down after about 12 s of loss. Short bursts of loss do not move everyone: the first 20 s window (7 s detection in the drill) took only 4 lost probes, see *Bursts of loss* below |
 | **Trigger "member down", not "packet loss"** | See *OPNsense 26.7 gateway watcher* below |
 | **WAN1 as a /32 with a far gateway** | In the lab, br-fw01 is on ISP A's segment. With a /24, hq-fw01 would reach it directly over that segment. At *no carrier* FreeBSD keeps the connected route, so the tunnel could never leave the dead line. As a /32, hq-fw01 reaches the Branch through its gateway, as a real site does. ISPs often deliver a /32 anyway |
 | **ISP B in Terraform (SDN), NAT by a host hook** | The bridge and its gateway address are code, not a hand-edited host file. NAT is a MASQUERADE hook ([lab-isp-b-nat](../../scripts/host/lab-isp-b-nat)), because SDN's own SNAT fixes the uplink address at apply time |
@@ -96,6 +96,13 @@ flowchart LR
   command hung until its 150 s timeout. The admin host's rules now have no `reply-to` (`reply_to:
   false`): replies follow the host route to 10.10.10.1, and their states carry no gateway. The
   drill keeps an SSH session open across the cut and checks it still answers after failback.
+- **Bursts of loss.** With a 20 s window, 4 lost probes made a line *down*. During the v1.1.0
+  release check, the host's uplink lost about 8 % of its packets in bursts of a few seconds
+  (measured from the host itself). Both lines share that uplink, so both went down together about
+  once a minute. Each time OPNsense killed their states, the Internet rules had no gateway left,
+  and the hook restarted every WireGuard tunnel: the policy test's VPN path and the guest test's
+  Internet cases failed. The window is now 60 s, and the hook restarts WireGuard only when the
+  default route really moved (an alarm on the backup line alone no longer does).
 - Each SDN apply re-runs vmbr1's `post-up` lines, so the host's MASQUERADE rule for 10.10.10.0/24
   appears several times. That is harmless, and the duplicates disappear at reboot.
 
