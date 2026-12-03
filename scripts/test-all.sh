@@ -1,20 +1,29 @@
 #!/usr/bin/env bash
-# Run every lab test in dependency order and regenerate their reports - the release check.
-# Takes about 40 min; dhcp-failover-test shuts each DC down in turn (disruptive). Drills are
-# separate (scripts/drill.sh). Exit code: number of failed suites (the memory guardrail counts
-# as one).
+# Run every lab test and drill in dependency order and regenerate their reports - the release
+# check. Disruptive: dhcp-failover-test shuts each DC down in turn, and the drills cut the tunnel,
+# the main Internet line, a printer and hq-dc01 (last, the most disruptive). Exit code: number of
+# failed suites (the memory guardrail counts as one).
 #
 # Needs the ad-lab VMs running (hyperv-ha-dr-lab: scripts/lab-profile.sh ad-lab). The suites
-# create up to 9 probe VMs of 512 MB, so the run first checks that they fit the host memory
+# create up to 12 probe VMs of 512 MB, so the run first checks that they fit the host memory
 # budget, then records host memory throughout into docs/capacity/test-all.md (ADR-0006).
 #
 # Usage: scripts/test-all.sh 2>&1 | tee test-all.log
 set -uo pipefail
 
 ROOT="$(git -C "$(dirname "$0")" rev-parse --show-toplevel)"
-SUITES=(fw-policy-test dhcp-failover-test fs-access-test gpo-logon-test linux-join-test)
+# Each entry is a command under scripts/ with its arguments.
+SUITES=(
+  fw-policy-test.sh guest-wifi-test.sh dhcp-failover-test.sh fs-access-test.sh gpo-logon-test.sh
+  linux-join-test.sh hardening-test.sh "ansible.sh playbooks/compliance.yml" patch-gate-test.sh
+  software-test.sh joiner-leaver-test.sh weekly-health-check.sh "weekly-health-check.sh --prove-detection"
+  "drill.sh vpn-down" "drill.sh wan-failover" "drill.sh printer-offline" "drill.sh dc-failure"
+)
 LAB_MEM="${ROOT}/scripts/host/lab-mem.py"
-PROBES_MB=$((9 * 512)) # the largest probe set: fw-policy-test (tests/firewall/policy.yml)
+PROBES_MB=$((12 * 512)) # the largest probe set: fw-policy-test (tests/firewall/policy.yml)
+# At most 3 clones at a time: 12 parallel clones timed out on the local-lvm storage lock while the
+# host was swapping, and a half-made clone outside the Terraform state broke the next run.
+export TF_CLI_ARGS_apply="${TF_CLI_ARGS_apply:--parallelism=3}"
 STATE_DIR="${XDG_STATE_HOME:-${HOME}/.local/state}/lab"
 failed=0
 start=$(date +%s)
@@ -33,10 +42,11 @@ mem_log="${STATE_DIR}/ad-lab-test-all-$(date +%Y%m%d-%H%M).jsonl"
 watch_pid=$!
 trap 'kill -INT "${watch_pid}" 2>/dev/null' EXIT
 for s in "${SUITES[@]}"; do
+  read -ra cmd <<<"${s}"
   echo "=== ${s}"
   echo "=== memory pressure: $("${LAB_MEM}" pressure)"
   t=$(date +%s)
-  if "${ROOT}/scripts/${s}.sh"; then
+  if "${ROOT}/scripts/${cmd[0]}" "${cmd[@]:1}"; then
     echo "=== ${s}: PASS in $(($(date +%s) - t)) s"
   else
     echo "=== ${s}: FAIL in $(($(date +%s) - t)) s"

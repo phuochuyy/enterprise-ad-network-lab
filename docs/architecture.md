@@ -202,13 +202,26 @@ Automation runs on the Proxmox host. The host reaches lab subnets through static
 
 ## Resource budget
 
-Host: 16 threads, 23 GB RAM (≈ 19 GB usable for guests), 374 GB LVM-thin.
+Host: 16 threads, 23.2 GB RAM, 8 GB swap on disk plus 4 GB zram, 374 GB LVM-thin. Memory is
+overcommitted by design ([ADR-0006](adr/0006-memory-overcommit.md)): guests may use
+**RAM − 2 GB + 50 % of disk swap + the zram credit = 27.9 GB** (`scripts/host/lab-mem.py budget`).
+Every release check records the host's memory, and fails if disk swap passes 50 % or memory
+pressure passes 10 % ([capacity report](capacity/test-all.md)).
 
-| Profile | VMs | vCPU | RAM | Disk (thin, used) |
-| --- | --- | --- | --- | --- |
-| `lab-core` | hq-fw01, hq-dc01, hq-fs01 | 2 + 2 + 2 | 1 + 2.5 + 2 GB | ~45 GB |
-| `lab-branch` | br-fw01, br-dc01, br-cl01 | 1 + 2 + 2 | 1 + 2 + 3 GB | ~50 GB |
-| extras | hq-lnx01, hq-adm01 | 1 + 2 | 1 + 2 GB | ~25 GB |
-| **This repo total** | | 17 (overcommit OK) | **≈ 16.5 GB** | ~120 GB + templates ~40 GB |
+| VMID | Guest | vCPU | RAM | Balloon floor | Starts on boot |
+| --- | --- | --- | --- | --- | --- |
+| 101 | hq-fw01 | 2 | 1 GB | fixed | yes |
+| 102 | br-fw01 | 1 | 1 GB | fixed | yes |
+| 201 | hq-dc01 | 2 | 2 GB | fixed (Tier 0) | yes |
+| 202 | br-dc01 | 2 | 2 GB | fixed (Tier 0) | yes |
+| 211 | hq-fs01 | 2 | 2 GB | 1.5 GB | yes |
+| 221 | hq-lnx01 | 1 | 1 GB | 0.5 GB | yes |
+| 231 | br-cl01 | 2 | 3 GB | 2 GB | no |
+| 251, 252 | hq-prn01, br-prn01 (LXC) | 1 + 1 | 2 × 128 MB | fixed | no |
+| **`ad-lab` profile** | all of the above | **15** (overcommit OK) | **12.25 GB** | **10.25 GB** | |
+| 951–962 | test probes (`terraform/envs/fw-test`) | 1 each | up to 12 × 512 MB = 6 GB | fixed | created and destroyed by each test |
 
-Companion repos run with `lab-branch` and the extras stopped (`qm shutdown <vmid>`; br-cl01 does not start on boot).
+The firewalls, the DCs and the printers never balloon: their memory is small or Tier 0. The probes
+fit next to the profile: 18.25 GB at most, under the 27.9 GB budget. The companion repo's
+profiles (`scripts/lab-profile.sh` in hyperv-ha-dr-lab) decide which guests run, because both
+repos together (~29 GB) do not fit at once.

@@ -5,6 +5,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-03
+
 ### Added
 
 - Dual WAN at HQ (#42, `docs/network/dual-wan.md`):
@@ -42,20 +44,6 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
   - Inventory `docs/clients/software-inventory.md`, from the Uninstall registry keys of the machine and of every user profile (hives loaded when the user is not signed in). It flags unapproved software and catalogue packages that are missing.
   - CIS exception for 18.10.18.1 and 18.10.18.7 (Level 2) on the clients: they block winget for SYSTEM too. The five Level 1 App Installer items stay disabled.
   - `scripts/software-test.sh` checks install, idempotence, drift (retire and reinstall), unapproved flags (machine and per user) and the policy. Unit tests for the report run in CI (`tests/clients`). GUI walkthrough in `docs/demo/software-deployment.md`.
-
-### Changed
-
-- Ansible and the tests reach member servers and clients as `CORP\Administrator`, because LAPS owns the local Administrator. `domain_member` falls back to the template's local account only before the join.
-- Both DCs ran on the Private network profile (NLA starts before AD DS), so their Domain firewall profile was not in force. They now expect the domain at boot (`AlwaysExpectDomainController`).
-- GPO replication convergence moved to `gpo_baseline/tasks/converge.yml`, where other roles can reuse it.
-- hq-dc01 right-sized from 2560 to 2048 MB, the same as br-dc01 (measured commit about 1.4 GB).
-- Module `pve-vm`: `started` applies at creation only (`ignore_changes`), so an apply never starts VMs that a RAM profile stopped.
-
-### Fixed
-
-- Guest Wi-Fi lost DHCP after any WAN link event (#41, found by the dual WAN drill, #42). OPNsense restarts dnsmasq on a link event, and dnsmasq binds DHCP to `*:67`, which fails while the Users VLAN's relay holds `172.16.30.1:67`; only boot order had hidden it. Guest DHCP now runs on Kea, bound to the guest address. The role checks that Kea listens there, and the wan-failover drill checks it after failback.
-- `playbooks/admin-tools.yml`: its comment said it ran as SYSTEM, but `ansible_become_user` in group_vars wins over a play's `become_user`, so it runs as the domain admin (measured). The comment now says so.
-
 - Joiners and leavers (#44, `docs/identity/`):
   - `scripts/identity/Onboard-User.ps1`: the account in the site's Users OU with the groups of a job role and site from `job-roles.json` (drives and printers follow), a one-time password that must be changed, and the ticket in the description. Vietnamese names become ASCII logon names (`Trần Thị Bình` -> `binh.tran`). A privileged role needs `-ApprovedBy`, and an existing employee ID is refused. `-WhatIf` dry run.
   - `scripts/identity/Offboard-User.ps1`: records the groups and OU in the notes (the undo), disables the account, sets a random password, removes every group, and moves the account to the new `OU=Leavers`. Tier 0 accounts and a second run are refused. `-WhatIf` dry run.
@@ -104,6 +92,23 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
   - the guardrail limits **disk** swap;
   - the budget counts zram at a 2:1 ratio (27.9 GB).
 - `test-all.sh` refuses to start when its probes would not fit, records host memory (`docs/capacity/test-all.md`) and logs the memory pressure before each suite.
+
+### Changed
+
+- `scripts/test-all.sh` is the whole release check: every test suite and drill (17 entries), the CIS compliance scan, the weekly health check and its detection proof. The drills run last, hq-dc01's last of all. At most 3 probe clones at a time (`TF_CLI_ARGS_apply=-parallelism=3`).
+- The compliance report fails (exit 1) when a host has an open finding or no scan result, so it gates the release.
+- README lists the hardening and patching work and their tests. The architecture's resource budget is the real sizing (balloon floors, printers, probes) against the 27.9 GB budget of ADR-0006.
+- Ansible and the tests reach member servers and clients as `CORP\Administrator`, because LAPS owns the local Administrator. `domain_member` falls back to the template's local account only before the join.
+- Both DCs ran on the Private network profile (NLA starts before AD DS), so their Domain firewall profile was not in force. They now expect the domain at boot (`AlwaysExpectDomainController`).
+- GPO replication convergence moved to `gpo_baseline/tasks/converge.yml`, where other roles can reuse it.
+- hq-dc01 right-sized from 2560 to 2048 MB, the same as br-dc01 (measured commit about 1.4 GB).
+- Module `pve-vm`: `started` applies at creation only (`ignore_changes`), so an apply never starts VMs that a RAM profile stopped.
+
+### Fixed
+
+- The test wrappers (fw-policy, dhcp-failover, fs-access, guest-wifi) stop when `terraform apply` fails. Piped into `grep ... || true`, a failed clone went unnoticed and the test waited 10 min for a probe that was never started (#42).
+- Guest Wi-Fi lost DHCP after any WAN link event (#41, found by the dual WAN drill, #42). OPNsense restarts dnsmasq on a link event, and dnsmasq binds DHCP to `*:67`, which fails while the Users VLAN's relay holds `172.16.30.1:67`; only boot order had hidden it. Guest DHCP now runs on Kea, bound to the guest address. The role checks that Kea listens there, and the wan-failover drill checks it after failback.
+- `playbooks/admin-tools.yml`: its comment said it ran as SYSTEM, but `ansible_become_user` in group_vars wins over a play's `become_user`, so it runs as the domain admin (measured). The comment now says so.
 
 ## [1.0.0] - 2026-11-29
 

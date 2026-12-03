@@ -161,7 +161,11 @@ def main(argv: list) -> int:
     for h, role, s in summary:
         print(f"  {h:10} {role:7} " + ("no result" if s is None else
                                        f"{s[1]}/{s[0]} passed, {s[2]} accepted, {s[3]} open, {s[4]} n/a"))
-    return 0
+    # A gate for the release check (test-all): every host scanned, every deviation justified.
+    bad = [h for h, _, s in summary if s is None or s[3]]
+    if bad:
+        print(f"NOT COMPLIANT: open findings or no result on {', '.join(bad)}", file=sys.stderr)
+    return 1 if bad else 0
 
 
 if __name__ == "__main__":

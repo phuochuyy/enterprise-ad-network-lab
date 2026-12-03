@@ -27,6 +27,8 @@ commits its report. There are no screenshots.
 | Client software | An approved catalogue as code, installed machine-wide and kept at the latest version by winget (as SYSTEM); a retired package is uninstalled on the next run; inventory of every PC, machine-wide and per user, with unapproved software flagged | `playbooks/software.yml`, [design](docs/clients/README.md), [inventory](docs/clients/software-inventory.md) |
 | Joiners and leavers | `Onboard-User.ps1` / `Offboard-User.ps1` with dry run: account from a reviewed role catalog (groups only, so drives and printers follow), Vietnamese names to ASCII logon names, disable-record-remove-move for leavers, SOPs for HR and IT | `scripts/identity/`, [SOPs](docs/identity/onboarding.md) |
 | Printing | hq-fs01 print server, one printer per site in its own Printers VLAN (emulated, LXC), per-group print permission, printers at logon with no driver installs by users (`RestrictDriverInstallationToAdministrators` stays 1) | roles `print_server`, `print_policy`, `print_device`, [design](docs/print/README.md), [ADR-0008](docs/adr/0008-printing-without-user-driver-installs.md) |
+| Hardening | Tiered admin model (named Tier 0 admins in Protected Users, their own password policy, denied logon on lower tiers), Windows LAPS on members and for DSRM on the DCs, AD Recycle Bin, advanced audit policy; CIS-aligned GPOs per tier, scanned on every Windows host, each deviation a justified exception | roles `ad_hardening`, `cis_baseline`, `cis_scan`, [hardening](docs/hardening/README.md), [ADR-0007](docs/adr/0007-tiered-admin-and-automation-identity.md) |
+| Patching | Windows and Linux patched in rings (pilot, Branch DC, HQ), one host at a time, with a health gate before and after each host: a failure stops the rollout before the next host | role `patch`, `scripts/patch.sh`, [patching](docs/patching/README.md) |
 | Policy | Password and lockout policy, GPP drive maps per group, workstation baseline, replication-convergence gate | role `gpo_baseline` |
 | Clients | br-cl01 (Windows 11, DHCP reservation); hq-lnx01 (Ubuntu, realmd/sssd, sudo by AD group, Kerberos SSO) | roles `domain_member`, `linux_domain_member` |
 
@@ -39,6 +41,9 @@ Design: [architecture, IP plan and resource budget](docs/architecture.md),
 | --- | --- | --- | --- |
 | `scripts/fw-policy-test.sh` | Real traffic from probe VMs: inter-VLAN rules, cross-site over the tunnel, the off-site backup path, printers reachable only from the print server, guest Wi-Fi before login, remote-access VPN, traceroute through the tunnel | 92/92 | [policy-test-report](docs/network/policy-test-report.md) |
 | `scripts/guest-wifi-test.sh` | A guest probe through DHCP and the captive portal: redirected and offline before login, a wrong voucher refused, Internet after login but still no DC, file server, firewall, printer or Branch, per-guest bandwidth against an unshaped client, logout and voucher expiry | 25/25 | [guest-wifi-test-report](docs/network/guest-wifi-test-report.md) |
+| `scripts/hardening-test.sh` | Each hardening control on the live lab: a deleted user restored with its SID and groups, Tier 0 logons refused where they must be, the Tier 0 password policy, LAPS rotation and who can read it, the audit policy | 61/61 | [test-report](docs/hardening/test-report.md) |
+| `playbooks/compliance.yml` | CIS-aligned scan (HardeningKitty) of every Windows host; fails on any deviation that is not a justified exception | 0 open, 96–97 % pass | [compliance-report](docs/hardening/compliance-report.md) |
+| `scripts/patch-gate-test.sh` | A failed health gate (injected on br-dc01) stops the rollout before the next host, in a dry run of every ring | 6/6 | [gate-test-report](docs/patching/gate-test-report.md) |
 | `playbooks/ad.yml` gates | dcdiag, SYSVOL, replication, DC locator, topology | pass | [health-report](docs/ad/health-report.md) |
 | `scripts/dhcp-failover-test.sh` | Clients lease from both sites with either DC shut down, then recovery | 42/42 | [failover-test-report](docs/dhcp/failover-test-report.md) |
 | `scripts/fs-access-test.sh` | Real domain users over SMB 3 from both sites: what ABE shows, read and write per share | 16/16 | [access-test-report](docs/fileserver/access-test-report.md) |
@@ -52,8 +57,10 @@ Design: [architecture, IP plan and resource budget](docs/architecture.md),
 | `scripts/drill.sh wan-failover` | HQ's main line is cut: detection, users' Internet and the tunnel on the backup line (outage measured from a user's VLAN), then failback | see report | [drill](docs/runbooks/drills/wan-failover.md) |
 | `scripts/drill.sh printer-offline` | A printer goes dark: jobs wait, the other printer keeps printing, a stale job is cancelled, a spooler restart clears it, and every job still queued prints by itself (a restart can lose a waiting job: measured 1 in 6) | 11/11 | [drill](docs/runbooks/drills/printer-offline.md) |
 
-`scripts/test-all.sh` runs every suite above in order (about 40 min) and regenerates the reports:
-it is the release check, and its log is attached to each release.
+`scripts/test-all.sh` runs every suite and drill above except the `ad.yml` gates (they run with
+the playbook), in dependency order, and regenerates the reports. It is the release check: its log,
+the reports and the host memory report ([capacity](docs/capacity/test-all.md)) are attached to
+each release.
 
 On every push, CI runs:
 
