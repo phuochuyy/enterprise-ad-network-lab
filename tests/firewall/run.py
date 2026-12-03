@@ -142,6 +142,8 @@ def main(policy_file: str, report_file: str) -> int:
                  "`via` = a TCP traceroute to the port passes that hop\n\n")
         fh.write("| | From | To | Service | Expect | Got | Why |\n| --- | --- | --- | --- | --- | --- | --- |\n")
         for ok, frm, to, svc, exp, res, why in rows:
+            # A traceroute with lost hops ("* > * > ...") reads as emphasis to markdownlint (MD037).
+            res = f"`{res}`" if "*" in res else res
             fh.write(f"| {'✅' if ok else '❌'} | {frm} | {to} | {svc} | {exp} | {res} | {why} |\n")
     print(f"--- {len(rows) - failures}/{len(rows)} passed in {elapsed:.0f}s - report: {report_file}")
     return 1 if failures else 0
