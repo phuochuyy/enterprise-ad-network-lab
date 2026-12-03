@@ -1,6 +1,7 @@
 # HQ firewall - docs/architecture.md (Addressing, Security baseline).
 # Rule fields: iface (WAN or a VLAN name), proto (TCP | UDP | TCP/UDP | ICMP | any),
-# src/dst (alias | <VLAN>:net | <VLAN>:ip | self | any), dst_not, port, action (pass), log.
+# src/dst (alias | <VLAN>:net | <VLAN>:ip | self | any), dst_not, port, action (pass), log,
+# gateway, reply_to (false: no reply-to on a WAN rule).
 # Anything not passed here is dropped by the default deny rule (and logged).
 opnsense_wan_ip: 10.10.10.11
 # Dual WAN (#42, docs/network/dual-wan.md). WAN1 runs as a /32 with a far gateway: br-fw01 shares
@@ -33,12 +34,16 @@ opnsense_aliases_site: []
 
 opnsense_rules:
   # Admin access path: only the Proxmox host, only management ports, only Mgmt and Servers.
-  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: self, port: PORTS_FW_ADMIN, descr: Admin host to firewall SSH and GUI }
-  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "MGMT:net", port: PORTS_MGMT, descr: Admin host to Mgmt VLAN }
-  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "SERVERS:net", port: PORTS_MGMT, descr: Admin host to servers (Ansible) }
-  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "USERS:net", port: "5986", descr: Admin host to workstations WinRM (endpoint management) }
-  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "PRINTERS:net", port: "22", descr: Admin host to printers (management) }
-  - { iface: WAN, proto: ICMP, src: ADMIN_HOST, dst: HQ_NETS, descr: Admin host ping for diagnostics }
+  # reply_to: false on the admin host's rules: a WAN rule gets reply-to the WAN gateway, and that
+  # gateway is also the admin host (10.10.10.1). When the gateway monitor marks ISP A down, OPNsense
+  # kills every state with that gateway, so a Wi-Fi blip on the host cut the lab's WinRM sessions
+  # mid-command (v1.1.0 release check). Without reply-to, replies follow the host route to it.
+  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: self, port: PORTS_FW_ADMIN, reply_to: false, descr: Admin host to firewall SSH and GUI }
+  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "MGMT:net", port: PORTS_MGMT, reply_to: false, descr: Admin host to Mgmt VLAN }
+  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "SERVERS:net", port: PORTS_MGMT, reply_to: false, descr: Admin host to servers (Ansible) }
+  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "USERS:net", port: "5986", reply_to: false, descr: Admin host to workstations WinRM (endpoint management) }
+  - { iface: WAN, proto: TCP, src: ADMIN_HOST, dst: "PRINTERS:net", port: "22", reply_to: false, descr: Admin host to printers (management) }
+  - { iface: WAN, proto: ICMP, src: ADMIN_HOST, dst: HQ_NETS, reply_to: false, descr: Admin host ping for diagnostics }
   - { iface: WAN, proto: UDP, src: BR_FW_WAN, dst: "WAN:ip", port: "51820", descr: WireGuard site-to-site from Branch }
   - { iface: WAN, proto: UDP, src: any, dst: "WAN:ip", port: "51821", descr: WireGuard remote access for admins }
 

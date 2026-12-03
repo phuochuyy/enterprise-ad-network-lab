@@ -225,6 +225,9 @@
 {% if r.gateway is defined %}
             <gateway>{{ r.gateway }}</gateway>
 {% endif %}
+{% if not r.reply_to | default(true) %}
+            <disablereplyto>1</disablereplyto>
+{% endif %}
             <log>{{ 1 if r.log | default(false) else 0 }}</log>
             <description>{{ r.descr | e }}</description>
           </rule>

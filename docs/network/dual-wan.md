@@ -87,6 +87,15 @@ flowchart LR
 - **Hot-plugging WAN2** failed while the SDN bridge did not exist yet (`pve-bridge-hotplug`). The
   firewalls now depend on the applier. A pending NIC needs a stop and start of the VM from
   Proxmox, because a reboot inside the guest does not attach it.
+- **State killing cut the lab's admin sessions.** Each gateway has *kill states* on, so a line
+  that goes down drops its connections at once and new ones take the backup line. A rule on WAN
+  gets `reply-to` its gateway, and in this lab that gateway (10.10.10.1) is also the admin host.
+  During the v1.1.0 release check, the host's Wi-Fi lost 22 % of the probes for a few seconds, and
+  `20-recover` logged `killing states for unreachable gateway WAN_GW`. The admin host's WinRM
+  sessions to hq-dc01 were among them: the next packet found no state and was dropped, and the
+  command hung until its 150 s timeout. The admin host's rules now have no `reply-to` (`reply_to:
+  false`): replies follow the host route to 10.10.10.1, and their states carry no gateway. The
+  drill keeps an SSH session open across the cut and checks it still answers after failback.
 - Each SDN apply re-runs vmbr1's `post-up` lines, so the host's MASQUERADE rule for 10.10.10.0/24
   appears several times. That is harmless, and the duplicates disappear at reboot.
 
@@ -95,6 +104,8 @@ flowchart LR
 - **Physically separate lines.** Both "ISPs" leave through the host's one Wi-Fi uplink, so the
   drill cuts the line at hq-fw01's port (link down). A real outage often keeps the link up and
   stops further upstream. The public monitor addresses detect that case too, through loss.
+  The shared uplink also means a burst of Wi-Fi loss marks both lines down together for a few
+  seconds (seen in the release check). A real site's two providers fail independently.
 - **Inbound services on the backup line.** Nothing is published in the lab (DMZ only). With a
   published service, DNS for it would need a short TTL or a failover DNS provider.
 - **Remote-access VPN (`wg1`) on the backup line.** Road-warrior clients have hq-fw01's ISP A

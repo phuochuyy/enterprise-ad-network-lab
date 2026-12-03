@@ -13,6 +13,7 @@ Usage: run.py <scenario> <report.md>      (scripts/drill.sh)
 import datetime
 import json
 import os
+import select
 import subprocess
 import sys
 import time
@@ -20,7 +21,7 @@ from typing import Callable
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "lib"))
 import pve  # noqa: E402
-from remote import Win, secrets, ssh_key, ssh_password, wait_port  # noqa: E402
+from remote import KEY, SSH, Win, secrets, ssh_key, ssh_password, wait_port  # noqa: E402
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 DOMAIN = "corp.huylab.internal"
@@ -275,6 +276,19 @@ def br_endpoint() -> str:
     return out.strip()
 
 
+def admin_session() -> subprocess.Popen:
+    """An admin's SSH session from the Proxmox host to hq-lnx01 that echoes back each line it gets."""
+    return subprocess.Popen([*SSH, "-i", KEY, "-o", "BatchMode=yes", "-o", "IdentitiesOnly=yes", f"ansible@{LNX}", "cat"],
+                            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, bufsize=1)
+
+
+def echoes(session: subprocess.Popen, line: str, timeout: float) -> bool:
+    session.stdin.write(line + "\n")
+    session.stdin.flush()
+    readable, _, _ = select.select([session.stdout], [], [], timeout)
+    return bool(readable) and session.stdout.readline().strip() == line
+
+
 def outage(log: list, since: float) -> tuple:
     """(seconds without the Internet, seconds without the tunnel) after `since`, from the probe log."""
     result = []
@@ -299,7 +313,7 @@ def wan_failover(d: Drill) -> None:
     r = tf("apply", "-auto-approve")
     if r.returncode:
         raise RuntimeError(f"probe apply: {r.stderr[-200:]}")
-    cut = restored = None
+    cut = restored = admin = None
     try:
         pve.wait_ready(USR["name"], USR["vmid"])
         # The host's uplink is Wi-Fi: a burst of loss can mark both lines down for a moment.
@@ -312,6 +326,11 @@ def wan_failover(d: Drill) -> None:
         d.record(e == WAN_ADDR["WAN_GW"], "baseline", "a user's Internet connection leaves through ISP A", e)
         ep = br_endpoint()
         d.record(ep.startswith(WAN_ADDR["WAN_GW"] + ":"), "baseline", "br-fw01 sees HQ's tunnel end on ISP A", ep)
+        # The admin host is ISP A's gateway in this lab. A WAN rule's reply-to put that gateway on the
+        # admin's states, and the monitor's state killing ended them on every alarm (v1.1.0 release check).
+        admin = admin_session()
+        d.record(echoes(admin, "baseline", 30), "baseline", "an admin's SSH session from the host to hq-lnx01 answers",
+                 f"ansible@{LNX}")
         loop = __import__("base64").b64encode(USR_LOOP.encode()).decode()
         usr(f"echo {loop} | base64 -d > /usr/local/bin/wanloop && chmod +x /usr/local/bin/wanloop && rm -f {USR_LOG} && "
             "(setsid nohup /usr/local/bin/wanloop >/dev/null 2>&1 &) && sleep 5 && tail -1 " + USR_LOG)
@@ -329,8 +348,10 @@ def wan_failover(d: Drill) -> None:
                  f"{gw} after {time.time() - cut:.0f} s from the cut" if secs is not None else gw)
         d.event("main line detected down; traffic on the backup line")
         time.sleep(20)
-        e = egress()
-        d.record(e == WAN_ADDR["WAN2_GW"], "during", "a user's new Internet connection leaves through ISP B", e)
+        # Both "ISPs" share the host's Wi-Fi: a latency spike can mark ISP B down for a few seconds
+        # too, and with every member down pf uses tier 1 (release check). Ask again, like the other checks.
+        e, secs = d.until(egress, lambda v: v == WAN_ADDR["WAN2_GW"], 30, 3)
+        d.record(secs is not None, "during", "a user's new Internet connection leaves through ISP B", e)
         ep, secs = d.until(br_endpoint, lambda v: v.startswith(WAN_ADDR["WAN2_GW"] + ":"), 120, 2)
         d.record(secs is not None, "during", "the tunnel follows: br-fw01 sees HQ's end on ISP B (re-bind hook, then WireGuard roaming)", ep)
         log = [l.split() for l in usr(f"cat {USR_LOG}").splitlines()]
@@ -375,7 +396,13 @@ def wan_failover(d: Drill) -> None:
             dhcp = fw("sockstat -4 -P udp | awk '$6 == \"172.16.70.1:67\" {print $2}'")
             d.record(dhcp == "kea-dhcp4", "recovery", "guest Wi-Fi DHCP still serves after the link events "
                      "(the relay shares port 67)", dhcp or "not listening")
+            # TCP retransmits back off during the outage: allow one full backoff round.
+            d.record(admin is not None and echoes(admin, "recovery", 120), "recovery",
+                     "the admin's SSH session opened before the cut still answers (its state was not killed)",
+                     "answers" if admin is not None else "not opened")
     finally:
+        if admin is not None:
+            admin.kill()
         if os.environ.get("KEEP") != "1":
             tf("destroy", "-auto-approve")
 
