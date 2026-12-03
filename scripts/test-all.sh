@@ -38,10 +38,13 @@ running=$(curl -sfk -H "Authorization: PVEAPIToken=$(jq -er '."full-tokenid" + "
 }
 # Swap is sticky (docs/host/memory.md): a run that starts with swap in use starts near the
 # guardrail. The first v1.1.0 release check began with zram full of old pages, so all of its
-# swapping went to disk (53 % peak, FAIL). Start clean: switch the profile off and back.
-swap_used_mb=$(awk 'NR > 1 {u += $4} END {print int(u / 1024)}' /proc/swaps)
-if ((swap_used_mb > 512)); then
-  echo "=== swap: ${swap_used_mb} MB already in use; start clean (lab-profile.sh off, then ad-lab)" >&2
+# swapping went to disk (53 % peak, FAIL). Start clean: switch the profile off and back. The host's
+# own processes keep about 1 GB in zram even with every guest off, so zram may be half full.
+read -r disk_used_mb zram_pct < <(awk 'NR > 1 { if ($1 ~ /zram/) { zs += $3; zu += $4 } else { du += $4 } }
+  END { printf "%d %d\n", du / 1024, zs ? 100 * zu / zs : 0 }' /proc/swaps)
+if ((disk_used_mb > 512 || zram_pct > 50)); then
+  echo "=== swap: ${disk_used_mb} MB on disk, zram ${zram_pct} % full; start clean" \
+    "(lab-profile.sh off, then ad-lab)" >&2
   exit 1
 fi
 mkdir -p "${STATE_DIR}" "${ROOT}/docs/capacity"
