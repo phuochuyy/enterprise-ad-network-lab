@@ -103,6 +103,28 @@ def check(proto: str, ip: str, port: int | None) -> str:
     raise SystemExit(f"unknown protocol {proto}")
 
 
+def _probe_hop(icmp: socket.socket, ip: str, port: int, ttl: int) -> str:
+    """One SYN with this TTL: the router that drops it, the destination itself, or "*"."""
+    s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    s.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, ttl)
+    s.setblocking(False)
+    s.connect_ex((ip, port))
+    hop, deadline = "*", time.time() + 2.5
+    while hop == "*" and (left := deadline - time.time()) > 0:
+        readable, writable, _ = select.select([icmp], [s], [], left)
+        if writable and s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) in (0, errno.ECONNREFUSED):
+            hop = ip  # SYN-ACK (or RST) from the destination itself
+        elif readable:
+            pkt, (src, _) = icmp.recvfrom(1500)
+            ihl = (pkt[0] & 0x0F) * 4
+            inner = pkt[ihl + 8:]
+            # type 11 = time exceeded, for OUR probe (inner IP header's destination)
+            if pkt[ihl] == 11 and len(inner) >= 20 and socket.inet_ntoa(inner[16:20]) == ip:
+                hop = src
+    s.close()
+    return hop
+
+
 def path(ip: str, port: int, max_hops: int = 6) -> list[str]:
     """TCP traceroute: SYNs to an allowed port with growing TTL, routers answer ICMP time exceeded.
 
@@ -112,23 +134,13 @@ def path(ip: str, port: int, max_hops: int = 6) -> list[str]:
     icmp = socket.socket(socket.AF_INET, socket.SOCK_RAW, socket.IPPROTO_ICMP)
     hops = []
     for ttl in range(1, max_hops + 1):
-        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-        s.setsockopt(socket.IPPROTO_IP, socket.IP_TTL, ttl)
-        s.setblocking(False)
-        s.connect_ex((ip, port))
-        hop, deadline = "*", time.time() + 2.5
-        while hop == "*" and (left := deadline - time.time()) > 0:
-            readable, writable, _ = select.select([icmp], [s], [], left)
-            if writable and s.getsockopt(socket.SOL_SOCKET, socket.SO_ERROR) in (0, errno.ECONNREFUSED):
-                hop = ip  # SYN-ACK (or RST) from the destination itself
-            elif readable:
-                pkt, (src, _) = icmp.recvfrom(1500)
-                ihl = (pkt[0] & 0x0F) * 4
-                inner = pkt[ihl + 8:]
-                # type 11 = time exceeded, for OUR probe (inner IP header's destination)
-                if pkt[ihl] == 11 and len(inner) >= 20 and socket.inet_ntoa(inner[16:20]) == ip:
-                    hop = src
-        s.close()
+        # Three tries per hop, like traceroute: with one SYN per TTL, a burst of loss (the VPN
+        # probe's first packets while WireGuard re-handshook) read as "* > * > * > * > * > dst"
+        # on a 2-hop path (v1.1.0 release check).
+        for _ in range(3):
+            hop = _probe_hop(icmp, ip, port, ttl)
+            if hop != "*":
+                break
         hops.append(hop)
         if hop == ip:
             break
