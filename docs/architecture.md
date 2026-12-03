@@ -9,8 +9,10 @@ site-to-site tunnel over a simulated Internet. One AD forest spans both sites.
 flowchart TB
   inet((Internet)) --- host["Proxmox host<br/>Wi-Fi + NAT"]
   host --- wan["vmbr1 · simulated WAN<br/>10.10.10.0/24"]
+  host --- ispb["ispb · ISP B (SDN)<br/>10.10.20.0/24"]
 
-  wan --- fwhq["hq-fw01 · OPNsense<br/>WAN 10.10.10.11"]
+  wan --- fwhq["hq-fw01 · OPNsense<br/>WAN 10.10.10.11/32"]
+  ispb -.-|"backup line"| fwhq
   wan --- fwbr["br-fw01 · OPNsense<br/>WAN 10.10.10.12"]
   fwhq <-->|"WireGuard site-to-site<br/>172.31.255.0/30"| fwbr
 
@@ -40,7 +42,8 @@ route summary per site is enough and addresses are readable at a glance.
 
 | Site | VLAN | Name | Subnet | Gateway | DHCP | Notes |
 | --- | --- | --- | --- | --- | --- | --- |
-| — | — | WAN (sim) | 10.10.10.0/24 | 10.10.10.1 (host NAT) | — | hq-fw01 .11, br-fw01 .12 |
+| — | — | WAN (sim) | 10.10.10.0/24 | 10.10.10.1 (host NAT) | — | ISP A. hq-fw01 .11 (as a /32 with a far gateway, [dual WAN](network/dual-wan.md)), br-fw01 .12 |
+| — | — | ISP B (sim) | 10.10.20.0/24 | 10.10.20.1 (host NAT) | — | HQ's backup line, Proxmox SDN vnet `ispb`: hq-fw01 WAN2 .11 (#42, [dual WAN](network/dual-wan.md)) |
 | HQ | 10 | Mgmt | 172.16.10.0/24 | .1 | — | Firewall/hypervisor management, admin jump host |
 | HQ | 20 | Servers | 172.16.20.0/24 | .1 | — | Static IPs only |
 | HQ | 30 | Users | 172.16.30.0/24 | .1 | .100–.199 | Served by DC DHCP failover pair, relay on firewall |
@@ -110,7 +113,8 @@ deny = timeout, every target port has a listener), writes
 [`docs/network/policy-test-report.md`](network/policy-test-report.md) and destroys the probes.
 
 On each firewall, `vtnet0` is the site trunk (VLAN parent, no address) and `vtnet1` is the WAN.
-VLAN interfaces are `opt1..optN` in `opnsense_vlans` order.
+VLAN interfaces are `opt1..optN` in `opnsense_vlans` order. hq-fw01 has a third NIC, `vtnet2`, on
+ISP B: the interface after the VLANs (`WAN2`, `opt7`).
 
 ## Active Directory
 

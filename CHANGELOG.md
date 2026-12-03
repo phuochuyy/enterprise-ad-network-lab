@@ -7,6 +7,14 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Added
 
+- Dual WAN at HQ (#42, `docs/network/dual-wan.md`):
+  - ISP B, the backup line, is a Proxmox SDN simple zone in Terraform (`ispb`, 10.10.20.0/24), and hq-fw01 has a second WAN on it. The host masquerades it with the hook `scripts/host/lab-isp-b-nat` (SDN's own SNAT pins the uplink address, which changes on DHCP Wi-Fi). The Terraform role needs `SDN.Allocate`.
+  - Both lines are monitored through a public address (dpinger: 1 s probes, 20 s window, down past 20 % loss or 500 ms). The gateway group `WAN_FAILOVER` (tier 1 ISP A, tier 2 ISP B) policy-routes the Internet rules, and default gateway switching moves the firewall's own traffic.
+  - hq-fw01's WAN1 is a /32 with a far gateway, so the tunnel to Branch can leave a dead line (FreeBSD keeps the connected route at no carrier).
+  - A monitor hook re-creates WireGuard when a line changes, so the tunnel follows HQ to the backup line; br-fw01 accepts it from both HQ addresses.
+  - The role checks after boot: both gateways up, the default route on ISP A, no connected WAN route, the Internet rules policy-routed.
+  - `scripts/drill.sh wan-failover` cuts the main line and measures the users' Internet and tunnel outage on failover and failback. Runbook `docs/runbooks/isp-outage.md` (what to tell users, when to call which provider) and a GUI walkthrough (`docs/demo/dual-wan.md`).
+  - Found on the way: in OPNsense 26.7, a gateway group triggered on packet loss cancels default gateway switching (the route stayed on the dead line); the group triggers on "member down".
 - Guest Wi-Fi (#41, `docs/network/guest-wifi.md`):
   - VLAN 70 `GUEST` on hq-fw01 (172.16.70.0/24): the Internet and nothing else (destination not RFC1918), DNS from the firewall, DHCP from the firewall's dnsmasq for this VLAN only (DNS off there, Unbound answers).
   - Captive portal with a voucher database: readable codes (6 + 8 characters, no 0/O, 1/l/I or punctuation), one device per voucher, 30 min idle and 10 h hard limit.
