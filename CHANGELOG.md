@@ -16,7 +16,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
   - `scripts/drill.sh wan-failover` cuts the main line and measures the users' Internet and tunnel outage on failover and failback. Runbook `docs/runbooks/isp-outage.md` (what to tell users, when to call which provider) and a GUI walkthrough (`docs/demo/dual-wan.md`).
   - Found on the way: in OPNsense 26.7, a gateway group triggered on packet loss cancels default gateway switching (the route stayed on the dead line); the group triggers on "member down".
 - Guest Wi-Fi (#41, `docs/network/guest-wifi.md`):
-  - VLAN 70 `GUEST` on hq-fw01 (172.16.70.0/24): the Internet and nothing else (destination not RFC1918), DNS from the firewall, DHCP from the firewall's dnsmasq for this VLAN only (DNS off there, Unbound answers).
+  - VLAN 70 `GUEST` on hq-fw01 (172.16.70.0/24): the Internet and nothing else (destination not RFC1918), DNS from the firewall, DHCP from the firewall for this VLAN only (Kea since #42, see Fixed; Unbound answers DNS).
   - Captive portal with a voucher database: readable codes (6 + 8 characters, no 0/O, 1/l/I or punctuation), one device per voucher, 30 min idle and 10 h hard limit.
   - The VLAN plan is checked: `opnsense_reserved_vlans` lists the VLANs the companion repo uses on the HQ trunk (iSCSI 50 and 51, live migration 60). The role refuses a firewall VLAN on one of them before every render, and `tests/firewall/test_vlan_plan.py` (CI) checks overlaps, the architecture table and the probe VLANs. The first version of this change used VLAN 50 (the iSCSI-A fabric); it never collided, because the Hyper-V VMs were off.
   - Per-guest bandwidth (10 Mbit/s down, 5 up): the role's shaper pipes take a `mask` (per source or destination address).
@@ -53,6 +53,7 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Fixed
 
+- Guest Wi-Fi lost DHCP after any WAN link event (#41, found by the dual WAN drill, #42). OPNsense restarts dnsmasq on a link event, and dnsmasq binds DHCP to `*:67`, which fails while the Users VLAN's relay holds `172.16.30.1:67`; only boot order had hidden it. Guest DHCP now runs on Kea, bound to the guest address. The role checks that Kea listens there, and the wan-failover drill checks it after failback.
 - `playbooks/admin-tools.yml`: its comment said it ran as SYSTEM, but `ansible_become_user` in group_vars wins over a play's `become_user`, so it runs as the domain admin (measured). The comment now says so.
 
 - Joiners and leavers (#44, `docs/identity/`):

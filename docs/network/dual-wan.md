@@ -71,6 +71,13 @@ flowchart LR
   interface did. Hence the hook, which runs after OPNsense has reconfigured routing for the alarm.
 - **br-fw01 trusted one HQ address.** Once the source was right, br-fw01 dropped the handshakes
   from 10.10.20.11 (`filterlog ... block,in ... 10.10.20.11`). The alias now holds both lines.
+- **Guest Wi-Fi lost DHCP after the outage.** The first full policy test after the drill failed
+  13 guest cases ("Network is unreachable": no lease). On each WAN link event OPNsense restarts
+  dnsmasq, and dnsmasq binds DHCP to `*:67`. That fails while the relay for the Users VLAN holds
+  `172.16.30.1:67` (`failed to bind DHCP server socket: Address already in use`), so after the
+  link came back, guests had no DHCP server at all. Only the boot order (dnsmasq first) had hidden
+  it. Guest DHCP now runs on Kea, which binds the guest address only. The drill checks it after
+  failback.
 - **SDN SNAT and DHCP Wi-Fi.** The host's Wi-Fi address changed between two applies. The SDN
   rule `SNAT --to-source <old address>` stayed first in the chain, and ISP B lost the Internet.
   Its dpinger kept probing through the stale NAT entry (a constant ICMP id refreshes conntrack),

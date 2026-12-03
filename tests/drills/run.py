@@ -370,6 +370,11 @@ def wan_failover(d: Drill) -> None:
             d.record(vpn is not None and vpn <= 30, "recovery", "failback costs users at most a short gap (tunnel)",
                      f"{vpn:.0f} s" if vpn is not None else "not back")
             d.event(f"failback done: Internet gap {net or 0:.0f} s, tunnel gap {vpn or 0:.0f} s")
+            # A WAN link event restarts the firewall's services. Guest DHCP once ran on dnsmasq, whose
+            # restart failed while the relay held port 67: guests lost DHCP after every outage.
+            dhcp = fw("sockstat -4 -P udp | awk '$6 == \"172.16.70.1:67\" {print $2}'")
+            d.record(dhcp == "kea-dhcp4", "recovery", "guest Wi-Fi DHCP still serves after the link events "
+                     "(the relay shares port 67)", dhcp or "not listening")
     finally:
         if os.environ.get("KEEP") != "1":
             tf("destroy", "-auto-approve")

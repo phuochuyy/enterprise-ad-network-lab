@@ -26,7 +26,7 @@
 | --- | --- |
 | Internet for every VLAN that has it (users, servers' updates, guests), through ISP B | Connections open at the moment of the switch: they reset and must reconnect |
 | The tunnel to Branch: it follows HQ to the backup line (about 7 s), so AD, file shares and printing across sites continue | Remote-access VPN for admins (`wg1`): its clients point at ISP A's address |
-| Everything inside HQ: logons, file shares, printing, DHCP | Bandwidth: the backup line's speed, shared by everyone (guests keep their per-guest limit) |
+| Everything inside HQ: logons, file shares, printing, DHCP (guest Wi-Fi included: checked after failback) | Bandwidth: the backup line's speed, shared by everyone (guests keep their per-guest limit) |
 
 ## Triage
 
