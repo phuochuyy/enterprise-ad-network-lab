@@ -50,3 +50,10 @@ with GSSAPI only and opens an SMB share on hq-fs01, with no second password.
 8. **A failed restart stayed failed.** The handler restarts sssd only when its config changes,
    so the next converge did not notice that sssd was down. The role now also ensures that sssd
    is started and enabled on every run.
+9. **sssd went offline when hq-dc01 died, although br-dc01 was up** (dc-failure drill, v1.1.0
+   release check; it had passed by luck before). sssd asks systemd-resolved, and resolved's first
+   query after its DNS server dies waits for that server before moving to the next one: 5.1 s
+   measured. sssd's defaults give up after 1 s per server and 3 s per operation, so the SRV lookup
+   for the site's DCs failed and the domain went offline. Logons still worked (Kerberos found
+   br-dc01), but new users and groups could not be looked up. The DNS timeouts now exceed
+   resolved's failover (7 s, 8 s, 12 s), and the drill passes with sssd online.

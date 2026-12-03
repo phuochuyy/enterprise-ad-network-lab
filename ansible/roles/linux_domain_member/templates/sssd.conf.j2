@@ -15,6 +15,14 @@ use_fully_qualified_names = false
 fallback_homedir = /home/%u
 default_shell = /bin/bash
 cache_credentials = true
+# DNS goes through systemd-resolved (127.0.0.53). When the DC it is using dies, resolved's first
+# query waits for it before moving to the other DC: 5.1 s measured with hq-dc01 shut down. sssd's
+# defaults (1 s per server, 3 s per operation) gave up first and took the domain offline (dc-failure
+# drill, v1.1.0 release check). Wait longer than resolved's failover; the order must stay
+# server timeout (ms) < operation timeout (s) < resolver timeout (s).
+dns_resolver_server_timeout = 7000
+dns_resolver_op_timeout = 8
+dns_resolver_timeout = 12
 
 # Who may log on: members of the logon group only (local accounts are not affected).
 access_provider = simple

@@ -106,6 +106,8 @@ Format: [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), versioning: [S
 
 ### Fixed
 
+- hq-lnx01's sssd went offline when hq-dc01 died, although br-dc01 was up (dc-failure drill, found by the v1.1.0 release check). Its DNS timeouts (1 s per server, 3 s per operation) were shorter than systemd-resolved's move to the second DC (5.1 s measured); they are now 7 s, 8 s and 12 s.
+- `test-all.sh` refuses to start with more than 512 MB already in swap: the first v1.1.0 release check began with zram full of old pages and failed the memory guardrail (disk swap 53 %).
 - The test wrappers (fw-policy, dhcp-failover, fs-access, guest-wifi) stop when `terraform apply` fails. Piped into `grep ... || true`, a failed clone went unnoticed and the test waited 10 min for a probe that was never started (#42).
 - Guest Wi-Fi lost DHCP after any WAN link event (#41, found by the dual WAN drill, #42). OPNsense restarts dnsmasq on a link event, and dnsmasq binds DHCP to `*:67`, which fails while the Users VLAN's relay holds `172.16.30.1:67`; only boot order had hidden it. Guest DHCP now runs on Kea, bound to the guest address. The role checks that Kea listens there, and the wan-failover drill checks it after failback.
 - `playbooks/admin-tools.yml`: its comment said it ran as SYSTEM, but `ansible_become_user` in group_vars wins over a play's `become_user`, so it runs as the domain admin (measured). The comment now says so.

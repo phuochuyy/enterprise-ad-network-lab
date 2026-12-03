@@ -77,7 +77,7 @@ budget.
 | Command | Use |
 | --- | --- |
 | `budget` | The numbers above, from the live host |
-| `preflight --want IDS [--managed IDS] [--extra-mb N]` | Called by `lab-profile.sh` before a switch, and by `test-all.sh` with its 3.5 GB of probes. Exit 2 refuses |
+| `preflight --want IDS [--managed IDS] [--extra-mb N]` | Called by `lab-profile.sh` before a switch, and by `test-all.sh` with its 6 GB of probes (12 × 512 MB). Exit 2 refuses |
 | `watch --out run.jsonl` | One sample every 10 s: MemAvailable, swap, zram, KSM, PSI, swap in/out, and each VM's balloon and RSS |
 | `report run.jsonl` | Markdown summary. Exit 1 if peak swap > 50% or PSI full avg10 >= 10% |
 | `pressure` | `none` or `present`; tests that measure timings record it next to the RTO |
@@ -87,7 +87,9 @@ budget.
   the `full` profile (every VM) is used for health checks and capacity evidence only.
 - **Swap is sticky.** Pages swapped out stay in swap until they are touched or the VM stops. A run
   that starts with 3.8 GB already in swap starts near the guardrail. Switch the profile to `off`
-  and back to start clean.
+  and back to start clean. `test-all.sh` refuses to start with more than 512 MB in swap (disk and
+  zram): the first v1.1.0 release check began with zram full of old pages, and its disk swap
+  peaked at 53 %.
 
 ## Host configuration (root, once)
 

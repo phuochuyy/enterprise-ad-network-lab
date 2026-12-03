@@ -36,6 +36,14 @@ running=$(curl -sfk -H "Authorization: PVEAPIToken=$(jq -er '."full-tokenid" + "
   echo "=== memory preflight: the probes would not fit; stop other VMs first" >&2
   exit 1
 }
+# Swap is sticky (docs/host/memory.md): a run that starts with swap in use starts near the
+# guardrail. The first v1.1.0 release check began with zram full of old pages, so all of its
+# swapping went to disk (53 % peak, FAIL). Start clean: switch the profile off and back.
+swap_used_mb=$(awk 'NR > 1 {u += $4} END {print int(u / 1024)}' /proc/swaps)
+if ((swap_used_mb > 512)); then
+  echo "=== swap: ${swap_used_mb} MB already in use; start clean (lab-profile.sh off, then ad-lab)" >&2
+  exit 1
+fi
 mkdir -p "${STATE_DIR}" "${ROOT}/docs/capacity"
 mem_log="${STATE_DIR}/ad-lab-test-all-$(date +%Y%m%d-%H%M).jsonl"
 "${LAB_MEM}" watch --out "${mem_log}" &
