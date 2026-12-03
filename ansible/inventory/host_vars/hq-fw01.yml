@@ -3,6 +3,20 @@
 # src/dst (alias | <VLAN>:net | <VLAN>:ip | self | any), dst_not, port, action (pass), log.
 # Anything not passed here is dropped by the default deny rule (and logged).
 opnsense_wan_ip: 10.10.10.11
+# Dual WAN (#42, docs/network/dual-wan.md). WAN1 runs as a /32 with a far gateway: br-fw01 shares
+# the simulated Internet segment, and with a /24 hq-fw01 would reach it over that segment directly
+# and keep doing so with the line down (FreeBSD keeps the connected route at no carrier, measured).
+# As a /32 it reaches the Branch through its gateway, as a real site does, so the VPN can move to
+# the backup line.
+opnsense_wan_far_gateway: true
+opnsense_wan_monitor: { monitor: 8.8.8.8 } # probed through ISP A only (a host route)
+opnsense_wan2: { if: vtnet2, ip: 10.10.20.11, prefix: 24, gateway: 10.10.20.1, monitor: 8.8.4.4 } # ISP B
+# Internet rules use the group (policy routing); tier 1 ISP A, tier 2 ISP B. Trigger "down" (a
+# gateway is down past the loss/latency thresholds of opnsense_gw_monitoring), not "downloss": in
+# OPNsense 26.7 gateway_watcher.php overwrites the default-gateway-switching alarm with the group's,
+# so with "downloss" the loss -> down transition raised no alarm and the default route stayed on the
+# dead line (measured, docs/network/dual-wan.md).
+opnsense_gateway_group: { name: WAN_FAILOVER, trigger: down, descr: "Main line, backup line when it is down" }
 
 opnsense_site: HQ # for opnsense_reserved_vlans (group_vars/firewalls.yml)
 opnsense_vlans:
@@ -31,7 +45,8 @@ opnsense_rules:
   - { iface: MGMT, proto: any, src: "MGMT:net", dst: any, descr: Mgmt is the trusted admin VLAN }
 
   - { iface: SERVERS, proto: TCP/UDP, src: "SERVERS:net", dst: self, port: PORTS_INFRA_UDP, descr: Servers to firewall DNS and NTP }
-  - { iface: SERVERS, proto: TCP, src: "SERVERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: Servers to Internet web (updates) }
+  - { iface: SERVERS, proto: TCP, src: "SERVERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB,
+      gateway: WAN_FAILOVER, descr: Servers to Internet web (updates) }
   - { iface: SERVERS, proto: TCP, src: "SERVERS:net", dst: BR_DCS, port: PORTS_AD_TCP, descr: AD replication to Branch DC (TCP) }
   - { iface: SERVERS, proto: UDP, src: "SERVERS:net", dst: BR_DCS, port: PORTS_AD_UDP, descr: AD replication to Branch DC (UDP) }
   - { iface: SERVERS, proto: ICMP, src: "SERVERS:net", dst: any, descr: Servers ping }
@@ -49,21 +64,23 @@ opnsense_rules:
   - { iface: USERS, proto: TCP, src: "USERS:net", dst: FILESERVERS, port: "445", descr: Users to file server SMB }
   - { iface: USERS, proto: TCP, src: "USERS:net", dst: FILESERVERS, port: PORTS_PRINT_RPC, descr: Users to print server (spooler RPC) }
   - { iface: USERS, proto: ICMP, src: "USERS:net", dst: DCS, descr: Users ping DCs }
-  - { iface: USERS, proto: TCP, src: "USERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: Users to Internet web }
+  - { iface: USERS, proto: TCP, src: "USERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, gateway: WAN_FAILOVER, descr: Users to Internet web }
 
   # Printers start nothing towards the company: DNS and time from the firewall, web for updates.
   - { iface: PRINTERS, proto: TCP/UDP, src: "PRINTERS:net", dst: self, port: PORTS_INFRA_UDP, descr: Printers to firewall DNS and NTP }
-  - { iface: PRINTERS, proto: TCP, src: "PRINTERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: Printers to Internet web (updates) }
+  - { iface: PRINTERS, proto: TCP, src: "PRINTERS:net", dst: RFC1918, dst_not: true, port: PORTS_WEB,
+      gateway: WAN_FAILOVER, descr: Printers to Internet web (updates) }
 
   # Guest Wi-Fi (#41, docs/network/guest-wifi.md): the Internet and nothing else. The captive portal
   # sits in front of these rules: until a voucher is accepted, only DNS and the login page answer.
   # Every private address (RFC1918) is out of reach - the company VLANs, the Branch through the
   # tunnel, the firewall's own GUI - and the default deny drops it.
   - { iface: GUEST, proto: TCP/UDP, src: "GUEST:net", dst: self, port: "53", descr: Guests to firewall DNS }
-  - { iface: GUEST, proto: any, src: "GUEST:net", dst: RFC1918, dst_not: true, descr: Guests to the Internet only (after the portal login) }
+  - { iface: GUEST, proto: any, src: "GUEST:net", dst: RFC1918, dst_not: true,
+      gateway: WAN_FAILOVER, descr: Guests to the Internet only (after the portal login) }
 
   - { iface: DMZ, proto: TCP/UDP, src: "DMZ:net", dst: self, port: "53", descr: DMZ to firewall DNS }
-  - { iface: DMZ, proto: TCP, src: "DMZ:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, descr: DMZ to Internet web only }
+  - { iface: DMZ, proto: TCP, src: "DMZ:net", dst: RFC1918, dst_not: true, port: PORTS_WEB, gateway: WAN_FAILOVER, descr: DMZ to Internet web only }
 
   # Traffic arriving through WireGuard (both instances share the "wireguard" interface group).
   - { iface: WG, proto: TCP, src: BR_NETS, dst: HQ_DCS, port: PORTS_AD_TCP, descr: Branch to HQ DC - auth and replication (TCP) }

@@ -26,6 +26,18 @@
     state: directory
     mode: "0700"
 
+# Dual WAN (#42): when a line changes state, re-create WireGuard after the default route has moved.
+# FreeBSD's if_wg keeps the source address a peer last used, and the old line's address stays on
+# its interface, so without this the tunnel keeps sending from the dead line (measured: reconfigure
+# and a new endpoint did not help, only a new wg interface did). OPNsense runs the monitor hooks
+# after it has reconfigured routing for a gateway alarm.
+- name: Install the WireGuard re-bind hook for gateway changes
+  ansible.builtin.template:
+    src: wireguard-rebind.sh.j2
+    dest: /usr/local/etc/rc.syshook.d/monitor/50-wireguard-rebind
+    mode: "0755"
+  when: opnsense_wan2 is defined
+
 - name: Render the desired config.xml
   ansible.builtin.template:
     src: config.xml.j2
@@ -187,3 +199,38 @@
     fail_msg: "portal (:8000) or dnsmasq DHCP (:67) not listening: {{ opnsense_sockets.stdout }}"
     quiet: true
   when: opnsense_guest is defined
+
+# Dual WAN (#42): both lines monitored and up, the main line carries the default route, WAN1 has
+# no connected route to the shared segment (the /32 with a far gateway), and the Internet rules
+# are policy-routed to the gateway group.
+- name: Both gateways are monitored and up
+  ansible.builtin.command: pluginctl -r return_gateways_status
+  register: opnsense_gw_status
+  changed_when: false
+  retries: 30
+  delay: 5
+  until: >-
+    (opnsense_gw_status.stdout | from_json).dpinger.WAN_GW.status | default('?') == 'none'
+    and (opnsense_gw_status.stdout | from_json).dpinger.WAN2_GW.status | default('?') == 'none'
+  when: opnsense_wan2 is defined
+- name: Read the routing table and the policy-routed rules
+  ansible.builtin.shell: |
+    set -o pipefail
+    route -n get default | awk '/gateway:/ {print "default " $2}'
+    netstat -rn -f inet | awk '$1 == "{{ (opnsense_wan_ip.split('.')[:3] | join('.')) ~ '.0/' ~ opnsense_wan_prefix }}" {print "connected " $1}'
+    echo "route-to $(pfctl -sr | grep -c 'route-to')"
+  args:
+    executable: /bin/sh
+  register: opnsense_routing
+  changed_when: false
+  when: opnsense_wan2 is defined
+- name: The main line is the default route and the Internet rules use the group
+  ansible.builtin.assert:
+    that:
+      - ('default ' ~ opnsense_wan_gateway) in opnsense_routing.stdout_lines
+      - opnsense_routing.stdout is not search('^connected ', multiline=True)
+      - (opnsense_routing.stdout | regex_search('route-to (\\d+)', '\\1') | first | int)
+        >= (opnsense_rules | selectattr('gateway', 'defined') | list | length)
+    fail_msg: "{{ opnsense_routing.stdout_lines }}"
+    quiet: true
+  when: opnsense_wan2 is defined

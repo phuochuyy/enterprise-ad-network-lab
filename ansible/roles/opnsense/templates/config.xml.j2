@@ -9,6 +9,7 @@
 #}
 {% set ifmap = {'WAN': 'wan', 'WG': 'wireguard'} %}
 {% for v in opnsense_vlans %}{% set _ = ifmap.update({v.name: 'opt' ~ loop.index}) %}{% endfor %}
+{% if opnsense_wan2 is defined %}{% set _ = ifmap.update({'WAN2': 'opt' ~ (opnsense_vlans | length + 1)}) %}{% endif %}
 {% macro addr(value) -%}
 {%- if value == 'self' -%}(self)
 {%- elif value == 'any' -%}any
@@ -24,6 +25,11 @@
     <hostname>{{ inventory_hostname }}</hostname>
     <domain>{{ opnsense_domain }}</domain>
     <dnsallowoverride>0</dnsallowoverride>
+{% if opnsense_wan2 is defined %}
+    {# Dual WAN (#42): the firewall's own traffic (WireGuard, DNS, NTP) and rules without a gateway
+       follow the default route, which moves to the next gateway up when one goes down. #}
+    <gw_switch_default>1</gw_switch_default>
+{% endif %}
 {% for dns in upstream_dns %}
     <dnsserver>{{ dns }}</dnsserver>
 {% endfor %}
@@ -83,7 +89,7 @@
       <if>vtnet1</if>
       <descr>WAN</descr>
       <ipaddr>{{ opnsense_wan_ip }}</ipaddr>
-      <subnet>{{ opnsense_wan_prefix }}</subnet>
+      <subnet>{{ 32 if opnsense_wan_far_gateway | default(false) else opnsense_wan_prefix }}</subnet>
       <gateway>WAN_GW</gateway>
     </wan>
     <lan>
@@ -100,6 +106,16 @@
       <subnet>{{ v.prefix }}</subnet>
     </opt{{ loop.index }}>
 {% endfor %}
+{% if opnsense_wan2 is defined %}
+    <{{ ifmap.WAN2 }}>
+      <enable>1</enable>
+      <if>{{ opnsense_wan2.if }}</if>
+      <descr>WAN2</descr>
+      <ipaddr>{{ opnsense_wan2.ip }}</ipaddr>
+      <subnet>{{ opnsense_wan2.prefix }}</subnet>
+      <gateway>WAN2_GW</gateway>
+    </{{ ifmap.WAN2 }}>
+{% endif %}
   </interfaces>
   <vlans version="1.0.0" description="VLAN configuration">
 {% for v in opnsense_vlans %}
@@ -113,6 +129,17 @@
     </vlan>
 {% endfor %}
   </vlans>
+{% macro monitor(m) %}
+      <monitor>{{ m.monitor }}</monitor>
+      <monitor_killstates>1</monitor_killstates>
+      <latencylow>{{ opnsense_gw_monitoring.latency_low_ms }}</latencylow>
+      <latencyhigh>{{ opnsense_gw_monitoring.latency_high_ms }}</latencyhigh>
+      <losslow>{{ opnsense_gw_monitoring.loss_low_pct }}</losslow>
+      <losshigh>{{ opnsense_gw_monitoring.loss_high_pct }}</losshigh>
+      <interval>{{ opnsense_gw_monitoring.interval_s }}</interval>
+      <loss_interval>{{ opnsense_gw_monitoring.loss_interval_s }}</loss_interval>
+      <time_period>{{ opnsense_gw_monitoring.time_period_s }}</time_period>
+{% endmacro %}
   <gateways>
     <gateway_item>
       <interface>wan</interface>
@@ -120,9 +147,37 @@
       <name>WAN_GW</name>
       <weight>1</weight>
       <ipprotocol>inet</ipprotocol>
-      <descr>Proxmox host NAT</descr>
+      <descr>{{ 'ISP A (main line), Proxmox host NAT' if opnsense_wan2 is defined else 'Proxmox host NAT' }}</descr>
       <defaultgw>1</defaultgw>
+{% if opnsense_wan_far_gateway | default(false) %}
+      <fargw>1</fargw>
+{% endif %}
+{% if opnsense_wan2 is defined %}
+      <priority>1</priority>
+{{ monitor(opnsense_wan_monitor) -}}
+{% endif %}
     </gateway_item>
+{% if opnsense_wan2 is defined %}
+    <gateway_item>
+      <interface>{{ ifmap.WAN2 }}</interface>
+      <gateway>{{ opnsense_wan2.gateway }}</gateway>
+      <name>WAN2_GW</name>
+      <weight>1</weight>
+      <ipprotocol>inet</ipprotocol>
+      <descr>ISP B (backup line), Proxmox SDN zone with SNAT</descr>
+      <priority>2</priority>
+{{ monitor(opnsense_wan2) -}}
+    </gateway_item>
+    {# Tier 1 the main line, tier 2 the backup: traffic moves when the main line loses packets. #}
+    <gateway_group uuid="{{ (inventory_hostname ~ '/gwgroup/' ~ opnsense_gateway_group.name) | to_uuid }}">
+      <name>{{ opnsense_gateway_group.name }}</name>
+      <item>WAN_GW</item>
+      <item2>WAN2_GW</item2>
+      <trigger>{{ opnsense_gateway_group.trigger }}</trigger>
+      <poolopts/>
+      <descr>{{ opnsense_gateway_group.descr }}</descr>
+    </gateway_group>
+{% endif %}
   </gateways>
   <unbound>
     <enable>1</enable>
@@ -189,6 +244,9 @@
             <destination_net>{{ addr(r.dst) }}</destination_net>
             <destination_not>{{ 1 if r.dst_not | default(false) else 0 }}</destination_not>
             <destination_port>{{ r.port | default('') }}</destination_port>
+{% if r.gateway is defined %}
+            <gateway>{{ r.gateway }}</gateway>
+{% endif %}
             <log>{{ 1 if r.log | default(false) else 0 }}</log>
             <description>{{ r.descr | e }}</description>
           </rule>

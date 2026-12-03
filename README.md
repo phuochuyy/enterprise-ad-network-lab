@@ -91,9 +91,11 @@ scripts/tf.sh apply -target=proxmox_virtual_environment_vm.ubuntu_base   # cloud
 scripts/packer.sh ubuntu build
 scripts/smoke-test.sh 9001; scripts/smoke-test.sh 9002; scripts/smoke-test.sh 9003 win11; scripts/smoke-test.sh 9004 linux
 
-# 2. VMs, and routes from the host into the sites (root, once)
+# 2. VMs, and from the host (root, once): routes into the sites, and Internet for ISP B (#42).
+#    The Terraform role needs SDN.Allocate for ISP B: pveum role modify TerraformProv --append 1 --privs SDN.Allocate
 scripts/tf.sh apply
 sudo install -m 0755 scripts/host/lab-routes /etc/network/if-up.d/ && sudo IFACE=vmbr1 /etc/network/if-up.d/lab-routes
+sudo install -m 0755 scripts/host/lab-isp-b-nat /etc/network/if-up.d/ && sudo IFACE=ispb /etc/network/if-up.d/lab-isp-b-nat
 
 # 3. Configuration, in dependency order (Terraform creates the printer containers stopped:
 #    the companion repo's RAM profile starts them)

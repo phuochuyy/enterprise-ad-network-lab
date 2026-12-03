@@ -6,7 +6,7 @@ ansible_python_interpreter: /usr/local/bin/python3
 
 opnsense_domain: "{{ ad_domain }}"
 opnsense_timezone: Asia/Ho_Chi_Minh
-opnsense_wan_prefix: 24
+opnsense_wan_prefix: 24 # the WAN segment; a firewall with opnsense_wan_far_gateway runs a /32 on it
 opnsense_wan_gateway: 10.10.10.1 # Proxmox host NAT
 # Upstream time for the whole forest (firewall -> PDC -> members). First the Proxmox host's chrony
 # over the WAN segment (no NAT); the public pool is only a fallback. On 2026-11-29 hq-fw01's ntpd
@@ -14,6 +14,19 @@ opnsense_wan_gateway: 10.10.10.1 # Proxmox host NAT
 # from a random port did; it ran 42 min behind and the domain followed it
 # (docs/rca/2026-11-30-forest-clock-drift.md).
 opnsense_timeservers: ["{{ opnsense_wan_gateway }}", 0.opnsense.pool.ntp.org]
+
+# Gateway monitoring (dpinger) where a site has two lines (#42, docs/network/dual-wan.md). A gateway
+# is down when, over time_period, the loss passes loss_high_pct or the latency passes latency_high_ms
+# (OPNsense's thresholds). With 1 s probes and a 20 s window, a dead line is detected in a few
+# seconds; a short blip does not flap the lines.
+opnsense_gw_monitoring:
+  interval_s: 1
+  loss_interval_s: 2
+  time_period_s: 20
+  loss_low_pct: 10
+  loss_high_pct: 20
+  latency_low_ms: 200
+  latency_high_ms: 500
 
 # VLANs that other systems use on the same Proxmox trunks, never routed by a firewall. The role
 # refuses a firewall VLAN with one of these tags or subnets on that site's trunk (#41 first took
@@ -39,7 +52,9 @@ opnsense_aliases_common:
   - { name: BR_SERVERS_NET, type: network, content: [172.17.20.0/24], description: Branch Servers VLAN 120 }
   - { name: BR_USERS_NET, type: network, content: [172.17.30.0/24], description: Branch Users VLAN 130 }
   - { name: VPN_RA_POOL, type: network, content: [172.31.0.0/24], description: WireGuard remote-access clients }
-  - { name: HQ_FW_WAN, type: host, content: [10.10.10.11], description: hq-fw01 WAN - WireGuard endpoint }
+  # Both of HQ's lines (#42): on the backup line the tunnel comes from ISP B's address, and br-fw01
+  # dropped those handshakes while it trusted only ISP A's (measured in the first failover drill).
+  - { name: HQ_FW_WAN, type: host, content: [10.10.10.11, 10.10.20.11], description: hq-fw01 WAN addresses (ISP A and ISP B) - WireGuard endpoint }
   - { name: BR_FW_WAN, type: host, content: [10.10.10.12], description: br-fw01 WAN - WireGuard endpoint }
   - { name: PORTS_WEB, type: port, content: ["80", "443"], description: HTTP/HTTPS egress }
   - { name: PORTS_FW_ADMIN, type: port, content: ["22", "443"], description: Firewall SSH and web GUI }

@@ -1,0 +1,23 @@
+#!/bin/sh
+# ifupdown hook: Internet access for the simulated ISP B (SDN vnet `ispb`, 10.10.20.0/24, #42).
+#
+# Proxmox SDN can source-NAT a subnet itself, but its rule pins the uplink's address at apply time
+# (SNAT --to-source <ip>). This host is on DHCP Wi-Fi: when the address changed, the stale rule
+# stayed first and ISP B lost the Internet (measured). MASQUERADE takes the current address, like
+# vmbr1's rule. Traffic to the lab's own "Internet" (10.10.0.0/16: ISP A and ISP B) is routed, not
+# NATed, so the Branch sees HQ's backup address.
+#
+# Install (root, once):  install -m 0755 scripts/host/lab-isp-b-nat /etc/network/if-up.d/lab-isp-b-nat
+#                        IFACE=ispb /etc/network/if-up.d/lab-isp-b-nat
+# ifupdown2 runs it on every `ifup`/`ifreload` of each interface; it only acts for ispb. Idempotent.
+[ "${IFACE}" = "ispb" ] || exit 0
+NET=10.10.20.0/24
+
+# Rules the SDN `snat` option may have left behind (one per uplink address it has seen).
+iptables -t nat -S POSTROUTING | grep -- "-s ${NET} .*-j SNAT" | while read -r _ rule; do
+  # shellcheck disable=SC2086 # the rule's own words, as iptables printed them
+  iptables -t nat -D ${rule}
+done
+
+iptables -t nat -C POSTROUTING -s "${NET}" ! -d 10.10.0.0/16 -j MASQUERADE 2>/dev/null ||
+  iptables -t nat -A POSTROUTING -s "${NET}" ! -d 10.10.0.0/16 -j MASQUERADE
