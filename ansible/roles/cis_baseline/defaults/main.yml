@@ -33,14 +33,20 @@ cis_baseline_managed_elsewhere:
 
 # Not in the finding list, found by measurement: both DCs came up with the network category
 # Private instead of DomainAuthenticated (Network Location Awareness starts before AD DS answers),
-# so their Domain firewall profile was not in force. NLA then waits for the domain.
+# so their Domain firewall profile was not in force. NLA then waits for the domain. Members and
+# clients need it too: hq-fs01 started with the DCs (lab-profile.sh ad-lab), came up before them
+# and stayed on Private (v1.1.0 release check).
+cis_baseline_nla_expect_dc: { key: 'HKLM\SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters', name: AlwaysExpectDomainController, type: DWord, value: 1 }
 cis_baseline_extra:
   dc:
-    - { key: 'HKLM\SYSTEM\CurrentControlSet\Services\NlaSvc\Parameters', name: AlwaysExpectDomainController, type: DWord, value: 1 }
+    - "{{ cis_baseline_nla_expect_dc }}"
+  member:
+    - "{{ cis_baseline_nla_expect_dc }}"
   # CIS 5.32.x with operator "=|0" (absent or disabled): the generator skips those, but this
   # service exists on the client (measured), so it is disabled here.
   client:
     - { key: 'HKLM\SYSTEM\CurrentControlSet\Services\WMPNetworkSvc', name: Start, type: DWord, value: 4 }
+    - "{{ cis_baseline_nla_expect_dc }}"
 
 # Security template of each CIS GPO: User Rights Assignment and the account settings that are not
 # registry values. A user right is never merged across GPOs - the GPO with the highest precedence
