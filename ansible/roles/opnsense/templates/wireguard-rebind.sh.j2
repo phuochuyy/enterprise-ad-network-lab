@@ -1,0 +1,12 @@
+#!/bin/sh
+# {{ ansible_managed }} - roles/opnsense/tasks/main.yml (#42, docs/network/dual-wan.md)
+# OPNsense monitor hook: $1 lists the gateways whose alarm triggered it. When one of the WAN lines
+# changed, re-create the WireGuard interfaces so each tunnel's next handshake takes its source
+# address from the current default route (if_wg would keep the old line's address).
+case ",$1," in
+  *,WAN_GW,*|*,WAN2_GW,*) ;;
+  *) exit 0 ;;
+esac
+logger -t wireguard-rebind "gateways $1 changed: re-creating WireGuard on default route $(route -n get default 2>/dev/null | awk '/gateway:/ {print $2}')"
+/usr/local/opnsense/scripts/wireguard/wg-service-control.php -a stop
+/usr/local/opnsense/scripts/wireguard/wg-service-control.php -a start

@@ -13,7 +13,7 @@ contracts:
     support: "24/7 NOC +84 28 0000 0001, noc@isp-a.example"
     owner: IT lead
     renewal_decision: null
-  - service: "Internet - backup line (ADSL/4G, the second WAN of the firewalls, #42)"
+  - service: "Internet - backup line (ADSL/4G, hq-fw01's second WAN, #42)"
     vendor: Example ISP B
     contract: ISP-B-77310
     start: 2026-01-15

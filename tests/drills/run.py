@@ -5,6 +5,7 @@ runbook's detection steps show, restore, and measure the recovery. Writes a Mark
   dc-failure   hq-dc01 (PDC, all FSMO roles) goes down        runbook docs/runbooks/dc-failure.md
   vpn-down     the site-to-site tunnel drops (br-fw01 side)   runbook docs/runbooks/vpn-down.md
   printer-offline  br-prn01 stops answering; jobs pile up      runbook docs/runbooks/printing.md
+  wan-failover HQ's main Internet line dies; backup takes over runbook docs/runbooks/isp-outage.md
 
 The failure is always undone in a finally block, also when a check or the drill itself fails.
 Usage: run.py <scenario> <report.md>      (scripts/drill.sh)
@@ -225,6 +226,160 @@ def vpn_down(d: Drill) -> None:
     d.recovered()
 
 
+# --- wan-failover (#42) ---------------------------------------------------------------------
+HQ_FW_VMID = 101
+WAN1_NIC = "net1"  # vtnet1, ISP A (terraform/envs/lab/firewalls.tf)
+WAN_ADDR = {"WAN_GW": "10.10.10.11", "WAN2_GW": "10.10.20.11"}
+GW_ADDR = {"WAN_GW": "10.10.10.1", "WAN2_GW": "10.10.20.1"}
+USR = {"name": "hq-usr", "vmid": 953, "ip": "172.16.30.150"}  # tests/firewall/policy.yml, VLAN 30
+USR_LOG = "/var/tmp/wan-drill.log"
+# Every half second on the users' probe: HTTPS to the Internet and LDAP to br-dc01 through the tunnel.
+USR_LOOP = f"""#!/bin/bash
+while :; do
+  t=$(date +%s.%N)
+  i=$(curl -s -o /dev/null -m 2 -w '%{{http_code}}' https://1.1.1.1/ 2>/dev/null)
+  v=$(timeout 1 bash -c '</dev/tcp/{BR_DC["ip"]}/389' 2>/dev/null && echo up || echo down)
+  echo "$t ${{i:-000}} $v" >> {USR_LOG}
+  sleep 0.5
+done
+"""
+
+
+def fw(cmd: str) -> str:
+    """On hq-fw01 through the guest agent: with the main line down, the host cannot reach it."""
+    return pve.agent_exec(HQ_FW_VMID, ["/bin/sh", "-c", cmd], timeout=90)[1].strip()
+
+
+def gw_status() -> dict:
+    return {k: v["status"] for k, v in json.loads(fw("pluginctl -r return_gateways_status"))["dpinger"].items()}
+
+
+def default_gw() -> str:
+    return fw("route -n get default | awk '/gateway:/ {print $2}'")
+
+
+def usr(cmd: str, timeout: float = 60) -> str:
+    return pve.agent_exec(USR["vmid"], ["bash", "-c", cmd], timeout=timeout)[1].strip()
+
+
+def egress() -> str:
+    """The WAN address a fresh user connection to the Internet leaves with (pf NAT state)."""
+    port = 40000 + int(time.time()) % 20000
+    usr(f"curl -s -o /dev/null -m 5 --local-port {port} https://1.1.1.1/")
+    out = fw(f"pfctl -ss | grep '({USR['ip']}:{port})' | head -1")
+    return next((a for a in WAN_ADDR.values() if f"{a}:" in out), out[:60] or "no NAT state")
+
+
+def br_endpoint() -> str:
+    _, out = ssh_key(BR_FW, "wg show wg0 endpoints | awk '{print $2}' | head -1", user="root")
+    return out.strip()
+
+
+def outage(log: list, since: float) -> tuple:
+    """(seconds without the Internet, seconds without the tunnel) after `since`, from the probe log."""
+    result = []
+    for col in (1, 2):
+        ok = (lambda r: r[1] != "000") if col == 1 else (lambda r: r[2] == "up")
+        after = [r for r in log if r[0] >= since]
+        first_fail = next((r[0] for r in after if not ok(r)), None)
+        if first_fail is None:
+            result.append(0.0)
+            continue
+        back = next((r[0] for r in after if r[0] > first_fail and ok(r)), None)
+        result.append(None if back is None else back - since)
+    return tuple(result)
+
+
+def wan_failover(d: Drill) -> None:
+    tf = lambda *a: subprocess.run([os.path.join(HERE, "..", "..", "scripts", "tf.sh"), *a, "-no-color", "-input=false",  # noqa: E731
+                                    f'-target=module.probe["{USR["name"]}"]'], env=dict(os.environ, TF_ENV="fw-test"),
+                                   capture_output=True, text=True, timeout=900)
+    d.event("setup: a users' probe on VLAN 30 (tests/firewall/policy.yml hq-usr)")
+    tf("init")
+    r = tf("apply", "-auto-approve")
+    if r.returncode:
+        raise RuntimeError(f"probe apply: {r.stderr[-200:]}")
+    cut = restored = None
+    try:
+        pve.wait_ready(USR["name"], USR["vmid"])
+        # The host's uplink is Wi-Fi: a burst of loss can mark both lines down for a moment.
+        s, secs = d.until(gw_status, lambda v: isinstance(v, dict) and set(v.values()) == {"none"}, 120, 5)
+        d.record(secs is not None, "baseline",
+                 "both lines monitored and up (ISP B too, so there is somewhere to fail over to)", str(s))
+        gw = default_gw()
+        d.record(gw == GW_ADDR["WAN_GW"], "baseline", "default route on the main line (ISP A)", gw)
+        e = egress()
+        d.record(e == WAN_ADDR["WAN_GW"], "baseline", "a user's Internet connection leaves through ISP A", e)
+        ep = br_endpoint()
+        d.record(ep.startswith(WAN_ADDR["WAN_GW"] + ":"), "baseline", "br-fw01 sees HQ's tunnel end on ISP A", ep)
+        loop = __import__("base64").b64encode(USR_LOOP.encode()).decode()
+        usr(f"echo {loop} | base64 -d > /usr/local/bin/wanloop && chmod +x /usr/local/bin/wanloop && rm -f {USR_LOG} && "
+            "(setsid nohup /usr/local/bin/wanloop >/dev/null 2>&1 &) && sleep 5 && tail -1 " + USR_LOG)
+        time.sleep(10)
+
+        d.event("FAILURE: HQ's main line is cut (Proxmox: link down on hq-fw01's WAN1 NIC)")
+        nic = pve.api("GET", f"qemu/{HQ_FW_VMID}/config")["data"][WAN1_NIC]
+        pve.api("PUT", f"qemu/{HQ_FW_VMID}/config", [(WAN1_NIC, nic + ",link_down=1")])
+        cut = time.time()
+        s, secs = d.until(gw_status, lambda v: isinstance(v, dict) and v.get("WAN_GW") == "down", 120, 1)
+        d.record(secs is not None, "during", "detection: the firewall marks the main line down",
+                 f"after {secs:.0f} s: {s}" if secs is not None else str(s))
+        gw, secs = d.until(default_gw, lambda v: v == GW_ADDR["WAN2_GW"], 120, 1)
+        d.record(secs is not None, "during", "the default route moves to the backup line (ISP B)",
+                 f"{gw} after {time.time() - cut:.0f} s from the cut" if secs is not None else gw)
+        d.event("main line detected down; traffic on the backup line")
+        time.sleep(20)
+        e = egress()
+        d.record(e == WAN_ADDR["WAN2_GW"], "during", "a user's new Internet connection leaves through ISP B", e)
+        ep, secs = d.until(br_endpoint, lambda v: v.startswith(WAN_ADDR["WAN2_GW"] + ":"), 120, 2)
+        d.record(secs is not None, "during", "the tunnel follows: br-fw01 sees HQ's end on ISP B (re-bind hook, then WireGuard roaming)", ep)
+        log = [l.split() for l in usr(f"cat {USR_LOG}").splitlines()]
+        log = [(float(t), c, v) for t, c, v in log]
+        net, vpn = outage(log, cut)
+        d.record(net is not None and net <= 60, "during", "users have the Internet again (outage measured on the probe)",
+                 f"{net:.0f} s without the Internet" if net is not None else "not back")
+        d.record(vpn is not None and vpn <= 90, "during", "users reach br-dc01 through the tunnel again",
+                 f"{vpn:.0f} s without the tunnel" if vpn is not None else "not back")
+        d.event(f"users back: Internet after {net or 0:.0f} s, tunnel after {vpn or 0:.0f} s")
+        time.sleep(30)
+        tail = [l.split() for l in usr(f"tail -40 {USR_LOG}").splitlines()]
+        stable = all(c != "000" and v == "up" for _, c, v in tail)
+        d.record(stable, "during", "on the backup line, the last 20 s of probes all succeed", f"{len(tail)} probes")
+    finally:
+        if cut is not None:
+            d.event("RESTORE: the main line is back (link up)")
+            pve.api("PUT", f"qemu/{HQ_FW_VMID}/config", [(WAN1_NIC, nic)])
+            restored = time.time()
+    try:
+        if restored is not None:
+            s, secs = d.until(gw_status, lambda v: isinstance(v, dict) and v.get("WAN_GW") == "none", 180, 2)
+            d.record(secs is not None, "recovery", "the firewall marks the main line up again",
+                     f"after {secs:.0f} s: {s}" if secs is not None else str(s))
+            gw, secs = d.until(default_gw, lambda v: v == GW_ADDR["WAN_GW"], 120, 1)
+            d.record(secs is not None, "recovery", "failback: the default route returns to ISP A",
+                     f"{gw} after {time.time() - restored:.0f} s from link up" if secs is not None else gw)
+            time.sleep(20)
+            e = egress()
+            d.record(e == WAN_ADDR["WAN_GW"], "recovery", "a user's new Internet connection leaves through ISP A again", e)
+            ep, secs = d.until(br_endpoint, lambda v: v.startswith(WAN_ADDR["WAN_GW"] + ":"), 120, 2)
+            d.record(secs is not None, "recovery", "br-fw01 sees HQ's tunnel end on ISP A again", ep)
+            log = [(float(t), c, v) for t, c, v in (l.split() for l in usr(f"cat {USR_LOG}").splitlines())]
+            net, vpn = outage(log, restored)
+            d.record(net is not None and net <= 30, "recovery", "failback costs users at most a short gap (Internet)",
+                     f"{net:.0f} s" if net is not None else "not back")
+            d.record(vpn is not None and vpn <= 30, "recovery", "failback costs users at most a short gap (tunnel)",
+                     f"{vpn:.0f} s" if vpn is not None else "not back")
+            d.event(f"failback done: Internet gap {net or 0:.0f} s, tunnel gap {vpn or 0:.0f} s")
+            # A WAN link event restarts the firewall's services. Guest DHCP once ran on dnsmasq, whose
+            # restart failed while the relay held port 67: guests lost DHCP after every outage.
+            dhcp = fw("sockstat -4 -P udp | awk '$6 == \"172.16.70.1:67\" {print $2}'")
+            d.record(dhcp == "kea-dhcp4", "recovery", "guest Wi-Fi DHCP still serves after the link events "
+                     "(the relay shares port 67)", dhcp or "not listening")
+    finally:
+        if os.environ.get("KEEP") != "1":
+            tf("destroy", "-auto-approve")
+
+
 def printer_offline(d: Drill) -> None:
     fs = Win(PRINT_SERVER["name"], PRINT_SERVER["ip"])
     q, dev = "BR-PRN01", PRINTERS["BR-PRN01"]
@@ -331,6 +486,10 @@ SCENARIOS = {
                         "br-prn01's device stops answering. Its jobs must wait in the queue on hq-fs01 while the "
                         "other printer keeps working; a stale job is cancelled, the spooler is restarted, and when "
                         "the device returns every job still queued must print by itself and the cancelled one never."),
+    "wan-failover": (wan_failover, "ISP outage: HQ main line down, backup line takes over", "isp-outage.md",
+                     "HQ's main Internet line (ISP A) is cut at the firewall's WAN1 port. Users must get the Internet "
+                     "back on the backup line (ISP B) and the site-to-site tunnel must follow, both measured from a "
+                     "users' probe; then the line returns and traffic must fail back."),
 }
 
 

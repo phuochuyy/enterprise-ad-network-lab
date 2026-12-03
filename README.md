@@ -18,6 +18,7 @@ commits its report. There are no screenshots.
 | VMs | Terraform module `pve-vm` (unit-tested), lab environment with VLAN-aware site trunks | `terraform/` |
 | Network | hq-fw01 / br-fw01: VLANs per site, deny-by-default rules, config as code, sanitized exports | role `opnsense`, [ADR-0004](docs/adr/0004-firewall-config-as-code.md) |
 | VPN | Site-to-site WireGuard (PSK) and remote access for admins | [ADR-0005](docs/adr/0005-site-to-site-and-remote-access-vpn.md) |
+| Dual WAN | HQ has a backup line (ISP B): both lines monitored through public addresses, a gateway group moves users' Internet and the firewall's default route to the backup line when the main one is down, the site-to-site tunnel follows, automatic failback; ISP outage runbook | [design](docs/network/dual-wan.md), [runbook](docs/runbooks/isp-outage.md), [walkthrough](docs/demo/dual-wan.md) |
 | Guest Wi-Fi | VLAN 70 on hq-fw01: Internet only (every private address denied), captive portal with readable vouchers that expire, DHCP from the firewall, 10/5 Mbit/s per guest, voucher SOP for reception | [design](docs/network/guest-wifi.md), [SOP](docs/operations/guest-vouchers.md) |
 | Identity | Forest `corp.huylab.internal`: hq-dc01 (HQ) and br-dc01 (Branch), sites and subnets, AD-integrated DNS, tiered OUs, health gates | role `ad_ds` |
 | DHCP | Load-balance failover pair on both DCs, relay on both firewalls, reservations | role `dhcp` |
@@ -48,6 +49,7 @@ Design: [architecture, IP plan and resource budget](docs/architecture.md),
 | `scripts/linux-join-test.sh` | Real SSH logons with the AD password: logon and sudo by group, Kerberos SSO to SSH and SMB | 18/18 | [join-test-report](docs/linux/join-test-report.md) |
 | `scripts/drill.sh dc-failure` | hq-dc01 (PDC, all FSMO roles) goes down: what keeps working, detection, recovery | see report | [drill](docs/runbooks/drills/dc-failure.md) |
 | `scripts/drill.sh vpn-down` | The site-to-site tunnel drops: each site keeps working on its own, then converges | see report | [drill](docs/runbooks/drills/vpn-down.md) |
+| `scripts/drill.sh wan-failover` | HQ's main line is cut: detection, users' Internet and the tunnel on the backup line (outage measured from a user's VLAN), then failback | see report | [drill](docs/runbooks/drills/wan-failover.md) |
 | `scripts/drill.sh printer-offline` | A printer goes dark: jobs wait, the other printer keeps printing, a stale job is cancelled, a spooler restart clears it, and every job still queued prints by itself (a restart can lose a waiting job: measured 1 in 6) | 11/11 | [drill](docs/runbooks/drills/printer-offline.md) |
 
 `scripts/test-all.sh` runs every suite above in order (about 40 min) and regenerates the reports:
@@ -65,7 +67,8 @@ Every playbook reports `changed=0` on a second run.
 ## Operations
 
 - Runbooks: [DC failure](docs/runbooks/dc-failure.md), [VPN down](docs/runbooks/vpn-down.md),
-  [DHCP exhaustion](docs/runbooks/dhcp-exhaustion.md), [printing](docs/runbooks/printing.md). All
+  [ISP outage](docs/runbooks/isp-outage.md), [DHCP exhaustion](docs/runbooks/dhcp-exhaustion.md),
+  [printing](docs/runbooks/printing.md). All
   but DHCP exhaustion are rehearsed by drills.
 - Incident write-ups (5 whys):
   - [Windows clones hang at first boot](docs/rca/2026-11-28-ws2022-clone-hang.md): five root causes.
@@ -91,9 +94,11 @@ scripts/tf.sh apply -target=proxmox_virtual_environment_vm.ubuntu_base   # cloud
 scripts/packer.sh ubuntu build
 scripts/smoke-test.sh 9001; scripts/smoke-test.sh 9002; scripts/smoke-test.sh 9003 win11; scripts/smoke-test.sh 9004 linux
 
-# 2. VMs, and routes from the host into the sites (root, once)
+# 2. VMs, and from the host (root, once): routes into the sites, and Internet for ISP B (#42).
+#    The Terraform role needs SDN.Allocate for ISP B: pveum role modify TerraformProv --append 1 --privs SDN.Allocate
 scripts/tf.sh apply
 sudo install -m 0755 scripts/host/lab-routes /etc/network/if-up.d/ && sudo IFACE=vmbr1 /etc/network/if-up.d/lab-routes
+sudo install -m 0755 scripts/host/lab-isp-b-nat /etc/network/if-up.d/ && sudo IFACE=ispb /etc/network/if-up.d/lab-isp-b-nat
 
 # 3. Configuration, in dependency order (Terraform creates the printer containers stopped:
 #    the companion repo's RAM profile starts them)
