@@ -310,7 +310,7 @@ def render(s: dict, title: str) -> str:
     for vmid, v in sorted(s["vms"].items(), key=lambda kv: int(kv[0])):
         lines.append(f"| {vmid} | {v['name']} | {v['maxmem_mb']} MB | {v['min_balloon_mb']} MB "
                      f"| {v['peak_rss_mb']} MB |")
-    lines += ["", f"Verdict: **{mark(s['ok'])}**", ""]
+    lines += ["", f"Verdict: **{mark(s['ok'])}**"]  # print() adds the final newline
     return "\n".join(lines)
 
 

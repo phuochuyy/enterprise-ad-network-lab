@@ -392,7 +392,8 @@ def write(report_file: str, history_file: str, rows: list, elapsed: float) -> No
             for status, _, check, host, obs in sorted(sel, key=lambda r: (R.ORDER.index(r[0]), r[3])):
                 fh.write(f"| {icon[status]} {status} | {host} | {check} | {obs} |\n")
     marker = "<!-- health-history:rows -->"
-    findings = "; ".join(f"{r[1]} {r[3]}: {r[2]}" for r in rows if r[0] in (R.FAIL, R.WARN))[:300] or "none"
+    # rstrip: a cut that ends on a space left "  |", which markdownlint rejects (MD060).
+    findings = "; ".join(f"{r[1]} {r[3]}: {r[2]}" for r in rows if r[0] in (R.FAIL, R.WARN))[:300].rstrip() or "none"
     line = (f"| {now:%Y-%m-%d %H:%M} | `{commit}` | {R.worst(r[0] for r in rows)} | {counts[R.FAIL]} | {counts[R.WARN]} | "
             f"{counts[R.OK]} | {counts[R.SKIP]} | {findings.replace('|', '/')} |")
     text = open(history_file).read() if os.path.exists(history_file) else (
