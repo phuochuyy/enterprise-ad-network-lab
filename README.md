@@ -120,7 +120,3 @@ tests/         test and drill runners (Python) with their YAML expectations
 scripts/       entry points: packer.sh, tf.sh, ansible.sh, tests, drills, diagnostics
 docs/          architecture, ADRs, RCA, runbooks, generated reports
 ```
-
-## License
-
-[MIT](LICENSE)
