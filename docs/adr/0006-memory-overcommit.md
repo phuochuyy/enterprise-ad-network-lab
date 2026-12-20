@@ -33,7 +33,7 @@ a `terraform apply` started any VM a profile had stopped (issue #32).
      excluded, equal weights are fine.
 3. **Power state belongs to the profiles.**
    - `pve-vm` ignores changes to `started` after creation.
-   - Module tag `modules/pve-vm/v1.2.0`.
+   - Module version 1.2.0 (commit `43d6db5`).
 4. **KSM starts earlier.** ksmtuned merges below 40% free instead of 20%, with a higher scan
    ceiling. The guests are clones of a few templates.
 5. **zram in front of disk swap: kept, after an A/B test (below).**
